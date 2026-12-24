@@ -6,7 +6,7 @@ services:
     rootDir: backend/cap-service-phase20-race-resistant
     buildCommand: npm ci
     startCommand: npm run start:render
-    healthCheckPath: /healthz
+    healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: "24"
