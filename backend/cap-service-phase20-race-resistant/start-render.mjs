@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { configureCapPostgresEnvironment } from './render-database-config.mjs'
 
 const backendDirectory = path.dirname(fileURLToPath(import.meta.url))
 const requiredVariables = [
@@ -24,22 +25,17 @@ if (missingVariables.length) {
 process.env.NODE_ENV = 'production'
 process.env.CDS_ENV = 'render'
 process.env.CONTROLTOWER_PERSISTENCE = 'postgres'
-process.env.CDS_REQUIRES_DB_KIND = 'postgres'
-process.env.CDS_REQUIRES_DB_CREDENTIALS_URL = process.env.DATABASE_URL
+configureCapPostgresEnvironment()
 
-const deploy = spawnSync(
-  process.execPath,
-  [path.join(backendDirectory, 'node_modules', '@sap', 'cds', 'bin', 'deploy.js')],
-  {
-    cwd: backendDirectory,
-    env: process.env,
-    stdio: 'inherit',
-  },
-)
-
-if (deploy.error) throw deploy.error
-if (deploy.status !== 0) {
-  process.exit(deploy.status ?? 1)
+const { default: cds } = await import('@sap/cds')
+await cds.plugins
+const database = await cds.connect.to('db')
+cds.db = database
+try {
+  await cds.deploy('*').to(database)
+} finally {
+  await database.disconnect()
+  cds.db = undefined
 }
 
 const migration = spawnSync(
