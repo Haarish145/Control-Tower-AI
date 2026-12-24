@@ -1,0 +1,11 @@
+{
+  "ID": "711805e7-b3aa-4863-924d-e35ec2419059",
+  "agent_ID": "2da7e5e0-60ca-485d-8b34-cf5c9829c607",
+  "actionType": "PURCHASE",
+  "maxAmount": 100000,
+  "currency": "INR",
+  "scope": "PHASE20_TEST",
+  "status": "ACTIVE",
+  "validFrom": "2026-12-14",
+  "validTo": "2026-12-31"
+}

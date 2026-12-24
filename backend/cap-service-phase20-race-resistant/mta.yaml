@@ -1,0 +1,114 @@
+_schema-version: 3.3.0
+ID: cap-service
+version: 1.0.0
+description: "A simple CAP project."
+parameters:
+  enable-parallel-deployments: true
+build-parameters:
+  before-all:
+    - builder: custom
+      commands:
+        - npm ci
+        - npm --prefix ../../frontend/react-dashboard ci
+        - node scripts/prepare-btp-ui.mjs
+        - npx cds build --production
+modules:
+  - name: cap-service-srv
+    type: nodejs
+    path: gen/srv
+    parameters:
+      instances: 1
+      buildpack: nodejs_buildpack
+    build-parameters:
+      builder: npm-ci
+    provides:
+      - name: srv-api # required by consumers of CAP services (e.g. approuter)
+        properties:
+          srv-url: ${default-url}
+    requires:
+      - name: cap-service-auth
+      - name: cap-service-db
+    properties:
+      NODE_ENV: production
+      CONTROLTOWER_APPROVER_ASSIGNMENT: "ROLE:ApprovalManager"
+
+  - name: cap-service-db-deployer
+    type: hdb
+    path: gen/db
+    parameters:
+      buildpack: nodejs_buildpack
+    build-parameters:
+      ignore:
+        - "*.bak"
+        - "**/*.bak"
+    requires:
+      - name: cap-service-db
+  - name: cap-service
+    type: approuter.nodejs
+    path: app/router
+    parameters:
+      keep-existing-routes: true
+      disk-quota: 256M
+      memory: 256M
+    build-parameters:
+      builder: npm-ci
+      ignore:
+        - default-env.json
+    requires:
+      - name: srv-api
+        group: destinations
+        properties:
+          name: srv-api # must be used in xs-app.json as well
+          url: ~{srv-url}
+          forwardAuthToken: true
+      - name: cap-service-auth
+    provides:
+      - name: app-api
+        properties:
+          app-protocol: ${protocol}
+          app-uri: ${default-uri}
+
+resources:
+  - name: cap-service-auth
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: xsuaa
+      service-plan: application
+      path: ./xs-security.json
+      config:
+        xsappname: cap-service-${org}-${space}
+        tenant-mode: dedicated
+        oauth2-configuration:
+          credential-types:
+            - "binding-secret"
+            - "x509"
+          redirect-uris:
+            - https://*~{app-api/app-uri}/**
+        role-collections:
+          - name: 'Requester (cap-service ${org}-${space})'
+            description: 'generated'
+            role-template-references:
+              - '$XSAPPNAME.Requester'
+          - name: 'ReceiptConsumer (cap-service ${org}-${space})'
+            description: 'generated'
+            role-template-references:
+              - '$XSAPPNAME.ReceiptConsumer'
+          - name: 'ApprovalManager (cap-service ${org}-${space})'
+            description: 'generated'
+            role-template-references:
+              - '$XSAPPNAME.ApprovalManager'
+          - name: 'ExecutionIssuer (cap-service ${org}-${space})'
+            description: 'generated'
+            role-template-references:
+              - '$XSAPPNAME.ExecutionIssuer'
+          - name: 'Administrator (cap-service ${org}-${space})'
+            description: 'generated'
+            role-template-references:
+              - '$XSAPPNAME.Administrator'
+    requires:
+      - name: app-api
+  - name: cap-service-db
+    type: com.sap.xs.hdi-container
+    parameters:
+      service: hana
+      service-plan: hdi-shared

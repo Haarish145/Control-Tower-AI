@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: controltower-api
+    runtime: node
+    plan: free
+    rootDir: backend/cap-service-phase20-race-resistant
+    buildCommand: npm ci
+    startCommand: npm run start:render
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH0_DOMAIN
+        sync: false
+      - key: AUTH0_AUDIENCE
+        sync: false
+      - key: CONTROLTOWER_RECEIPT_PRIVATE_KEY_B64
+        sync: false
+      - key: CONTROLTOWER_RECEIPT_PUBLIC_KEY_B64
+        sync: false
+      - key: CONTROLTOWER_AUDIT_CHECKPOINT_PRIVATE_KEY_B64
+        sync: false
+      - key: CONTROLTOWER_AUDIT_CHECKPOINT_PUBLIC_KEY_B64
+        sync: false

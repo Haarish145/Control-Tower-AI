@@ -1,0 +1,1 @@
+const {DatabaseSync}=require('node:sqlite'); const db=new DatabaseSync('D:/SAP-Proj/ControlTower/backend/cap-service-phase20-race-resistant/db.sqlite',{readOnly:true}); console.log(db.prepare('PRAGMA index_info(controltower_db_ReceiptConsumptions_uniqueJti_idx)').all()); db.close();

@@ -1,0 +1,681 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  randomUUID,
+  scryptSync,
+} from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getUsbDeviceStatus as queryUsbDeviceStatus } from './usb-device-monitor.js';
+import { getPostgresPool, isPostgresPersistence } from './postgres-persistence.js';
+
+const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const MAX_BACKUP_BYTES = 250 * 1024 * 1024;
+const MAX_BACKUP_ARCHIVE_BYTES = 400 * 1024 * 1024;
+const ARCHIVE_MAGIC = Buffer.from('CTBK2');
+const ARCHIVE_SALT_BYTES = 16;
+const ARCHIVE_NONCE_BYTES = 12;
+const ARCHIVE_TAG_BYTES = 16;
+const SCRYPT_OPTIONS = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export class BackupServiceError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.name = 'BackupServiceError';
+    this.status = status;
+  }
+}
+
+function resolveConfiguredPath(value) {
+  return path.isAbsolute(value) ? path.normalize(value) : path.resolve(BACKEND_ROOT, value);
+}
+
+export function getBackupConfigurationStatus(env = process.env) {
+  const missing = [];
+  if (!env.CONTROLTOWER_BACKUP_LOCAL_DIR?.trim()) missing.push('local backup folder');
+  if (!env.CONTROLTOWER_BACKUP_USB_DIR?.trim()) missing.push('USB backup folder');
+  if (
+    env.CONTROLTOWER_BACKUP_LOCAL_DIR?.trim() &&
+    env.CONTROLTOWER_BACKUP_USB_DIR?.trim() &&
+    resolveConfiguredPath(env.CONTROLTOWER_BACKUP_LOCAL_DIR.trim()).toLowerCase() ===
+      resolveConfiguredPath(env.CONTROLTOWER_BACKUP_USB_DIR.trim()).toLowerCase()
+  ) {
+    missing.push('different local and USB destination folders');
+  }
+  const password = env.CONTROLTOWER_BACKUP_PASSWORD;
+  if (typeof password !== 'string' || password.trim().length < 16) {
+    missing.push('backup password (at least 16 characters)');
+  }
+  const retentionDays = Number(env.CONTROLTOWER_BACKUP_RETENTION_DAYS);
+  if (!Number.isSafeInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650) {
+    missing.push('valid retention period (1-3650 days)');
+  }
+
+  return {
+    configured: missing.length === 0,
+    reason: missing.length
+      ? `Encrypted backups are disabled: configure the ${missing.join(', ')} in the backend environment.`
+      : 'Encrypted manual backups are configured. No scheduled task is enabled.',
+  };
+}
+
+function getBackupConfiguration(env) {
+  const status = getBackupConfigurationStatus(env);
+  if (!status.configured) throw new BackupServiceError(503, status.reason);
+
+  const localDirectory = resolveConfiguredPath(env.CONTROLTOWER_BACKUP_LOCAL_DIR.trim());
+  const usbDirectory = resolveConfiguredPath(env.CONTROLTOWER_BACKUP_USB_DIR.trim());
+  if (localDirectory.toLowerCase() === usbDirectory.toLowerCase()) {
+    throw new BackupServiceError(400, 'Local and USB backup destinations must be different folders.');
+  }
+  return {
+    password: env.CONTROLTOWER_BACKUP_PASSWORD,
+    localDirectory,
+    usbDirectory,
+    retentionDays: Number(env.CONTROLTOWER_BACKUP_RETENTION_DAYS),
+  };
+}
+
+function sqliteSnapshot(sourcePath, name, stagingDirectory) {
+  if (!existsSync(sourcePath)) {
+    throw new BackupServiceError(503, `Required backup source is missing: ${name}.`);
+  }
+  const snapshotPath = path.join(stagingDirectory, `${randomUUID()}.sqlite`);
+  const escapedPath = snapshotPath.replace(/'/g, "''");
+  const database = new DatabaseSync(sourcePath);
+  try {
+    database.exec('PRAGMA busy_timeout = 5000;');
+    database.exec(`VACUUM INTO '${escapedPath}'`);
+  } finally {
+    database.close();
+  }
+  return {
+    name,
+    contents: readFileSync(snapshotPath),
+  };
+}
+
+function resolveDatabasePath(value, fallback) {
+  if (!value) return fallback;
+  if (value.startsWith('file:')) {
+    try {
+      return fileURLToPath(value);
+    } catch {
+      throw new BackupServiceError(503, 'A configured SQLite backup source path is invalid.');
+    }
+  }
+  return resolveConfiguredPath(value);
+}
+
+function collectJSONFiles(directory, namePrefix, matches) {
+  if (!existsSync(directory)) return [];
+  const files = [];
+  for (const filename of readdirSync(directory)) {
+    if (!matches.test(filename)) continue;
+    const fullPath = path.join(directory, filename);
+    if (!lstatSync(fullPath).isFile()) continue;
+    files.push({
+      name: `${namePrefix}/${filename}`,
+      contents: readFileSync(fullPath),
+    });
+  }
+  return files;
+}
+
+function collectBackupEntries(env, stagingDirectory) {
+  const appDatabase = resolveDatabasePath(
+    env.CDS_REQUIRES_DB_CREDENTIALS_URL,
+    path.join(BACKEND_ROOT, 'db.sqlite')
+  );
+  const keyRegistry = resolveDatabasePath(
+    env.CONTROLTOWER_KEY_DATABASE_PATH,
+    path.join(BACKEND_ROOT, 'data', 'controltower-key-registry.sqlite')
+  );
+  const executionLedger = resolveDatabasePath(
+    env.CONTROLTOWER_SAP_EXECUTION_LEDGER_PATH,
+    path.join(BACKEND_ROOT, 'sap-execution-ledger.sqlite')
+  );
+
+  const entries = [
+    sqliteSnapshot(appDatabase, 'application.sqlite', stagingDirectory),
+    sqliteSnapshot(keyRegistry, 'signing-key-registry.sqlite', stagingDirectory),
+  ];
+  if (existsSync(executionLedger)) {
+    entries.push(sqliteSnapshot(executionLedger, 'execution-ledger.sqlite', stagingDirectory));
+  }
+
+  const reportDirectory = env.CONTROLTOWER_SECURITY_REPORT_DIRECTORY
+    ? path.resolve(env.CONTROLTOWER_SECURITY_REPORT_DIRECTORY)
+    : path.join(BACKEND_ROOT, 'reports', 'security-monitor');
+  const checkpointDirectory = env.CONTROLTOWER_AUDIT_CHECKPOINT_DIRECTORY
+    ? path.resolve(env.CONTROLTOWER_AUDIT_CHECKPOINT_DIRECTORY)
+    : 'D:\\ControlTower-Audit-Checkpoints';
+  entries.push(
+    ...collectJSONFiles(reportDirectory, 'security-monitor', /^security-report-[0-9]+\.json$/),
+    ...collectJSONFiles(path.join(reportDirectory, 'alerts'), 'security-monitor/alerts', /^alert-(?:state\.json|history\.jsonl)$/),
+    ...collectJSONFiles(checkpointDirectory, 'audit-checkpoints', /^audit-checkpoint-[0-9]+\.json$/)
+  );
+
+  const totalBytes = entries.reduce((sum, entry) => sum + entry.contents.length, 0);
+  if (totalBytes > MAX_BACKUP_BYTES) {
+    throw new BackupServiceError(
+      413,
+      `Backup sources exceed the configured ${MAX_BACKUP_BYTES / (1024 * 1024)} MB safety limit.`
+    );
+  }
+  return entries;
+}
+
+function deriveArchiveKey(password, salt) {
+  return scryptSync(password, salt, 32, SCRYPT_OPTIONS);
+}
+
+function encryptEntries(entries, password, createdAt) {
+  const manifest = {
+    format: 'CONTROLTOWER_ENCRYPTED_BACKUP_V2',
+    createdAt,
+    entries: entries.map(entry => ({
+      name: entry.name,
+      size: entry.contents.length,
+      sha256: createHash('sha256').update(entry.contents).digest('hex'),
+      data: entry.contents.toString('base64'),
+    })),
+  };
+  const compressed = gzipSync(Buffer.from(JSON.stringify(manifest), 'utf8'));
+  const salt = randomBytes(ARCHIVE_SALT_BYTES);
+  const key = deriveArchiveKey(password, salt);
+  const nonce = randomBytes(ARCHIVE_NONCE_BYTES);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  try {
+    const encrypted = Buffer.concat([cipher.update(compressed), cipher.final()]);
+    return Buffer.concat([ARCHIVE_MAGIC, salt, nonce, cipher.getAuthTag(), encrypted]);
+  } finally {
+    key.fill(0);
+  }
+}
+
+export function verifyEncryptedBackupArchive(archive, password) {
+  const headerLength =
+    ARCHIVE_MAGIC.length + ARCHIVE_SALT_BYTES + ARCHIVE_NONCE_BYTES + ARCHIVE_TAG_BYTES;
+  if (
+    !Buffer.isBuffer(archive) ||
+    archive.length < headerLength ||
+    archive.length > MAX_BACKUP_ARCHIVE_BYTES
+  ) {
+    throw new Error('Encrypted backup archive is incomplete.');
+  }
+  if (!archive.subarray(0, ARCHIVE_MAGIC.length).equals(ARCHIVE_MAGIC)) {
+    throw new Error('Encrypted backup archive format is invalid.');
+  }
+  if (typeof password !== 'string' || password.trim().length < 16) {
+    throw new Error('A valid backup password is required.');
+  }
+
+  const saltStart = ARCHIVE_MAGIC.length;
+  const nonceStart = saltStart + ARCHIVE_SALT_BYTES;
+  const tagStart = nonceStart + ARCHIVE_NONCE_BYTES;
+  const ciphertextStart = tagStart + 16;
+  const key = deriveArchiveKey(password, archive.subarray(saltStart, nonceStart));
+  let manifest;
+  try {
+    const decipher = createDecipheriv(
+      'aes-256-gcm',
+      key,
+      archive.subarray(nonceStart, tagStart)
+    );
+    decipher.setAuthTag(archive.subarray(tagStart, ciphertextStart));
+    const compressed = Buffer.concat([
+      decipher.update(archive.subarray(ciphertextStart)),
+      decipher.final(),
+    ]);
+    manifest = JSON.parse(
+      gunzipSync(compressed, { maxOutputLength: 375 * 1024 * 1024 }).toString('utf8')
+    );
+  } catch {
+    throw new Error('Backup password is incorrect or the archive is damaged.');
+  } finally {
+    key.fill(0);
+  }
+  if (
+    manifest.format !== 'CONTROLTOWER_ENCRYPTED_BACKUP_V2' ||
+    !Array.isArray(manifest.entries) ||
+    manifest.entries.length === 0
+  ) {
+    throw new Error('Encrypted backup manifest is invalid.');
+  }
+
+  for (const entry of manifest.entries) {
+    const contents = Buffer.from(entry.data, 'base64');
+    const pathParts = typeof entry.name === 'string' ? entry.name.split('/') : [];
+    if (
+      typeof entry.name !== 'string' ||
+      pathParts.length === 0 ||
+      pathParts.some(part => !/^[A-Za-z0-9._-]+$/.test(part) || part === '.' || part === '..') ||
+      contents.length !== entry.size ||
+      createHash('sha256').update(contents).digest('hex') !== entry.sha256
+    ) {
+      throw new Error('Encrypted backup entry integrity verification failed.');
+    }
+  }
+  return manifest;
+}
+
+export function recoverEncryptedBackupArchive(archive, password, outputDirectory) {
+  const manifest = verifyEncryptedBackupArchive(archive, password);
+  if (typeof outputDirectory !== 'string' || outputDirectory.trim() === '') {
+    throw new Error('Choose a new recovery destination folder path.');
+  }
+  const destination = path.resolve(outputDirectory);
+  if (existsSync(destination)) {
+    throw new Error('Recovery destination already exists; choose a new, empty folder path.');
+  }
+  const parentDirectory = path.dirname(destination);
+  if (!existsSync(parentDirectory) || !statSync(parentDirectory).isDirectory()) {
+    throw new Error('Recovery destination parent folder must already exist.');
+  }
+
+  const stagingDirectory = mkdtempSync(path.join(parentDirectory, '.controltower-recovery-'));
+  try {
+    for (const entry of manifest.entries) {
+      const contents = Buffer.from(entry.data, 'base64');
+      const entryPath = path.resolve(stagingDirectory, ...entry.name.split('/'));
+      const relativePath = path.relative(stagingDirectory, entryPath);
+      if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+        throw new Error('Encrypted backup contains an unsafe recovery path.');
+      }
+      mkdirSync(path.dirname(entryPath), { recursive: true });
+      writeFileSync(entryPath, contents, { flag: 'wx' });
+    }
+    renameSync(stagingDirectory, destination);
+    return { directory: destination, entries: manifest.entries.length };
+  } finally {
+    if (existsSync(stagingDirectory)) rmSync(stagingDirectory, { recursive: true, force: true });
+  }
+}
+
+function writeVerifiedArchive(directory, filename, archive, password) {
+  mkdirSync(directory, { recursive: true });
+  const destination = path.resolve(directory, filename);
+  const temporary = `${destination}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, archive, { flag: 'wx' });
+    renameSync(temporary, destination);
+    try {
+      verifyEncryptedBackupArchive(readFileSync(destination), password);
+    } catch (error) {
+      rmSync(destination, { force: true });
+      throw error;
+    }
+    return destination;
+  } finally {
+    if (existsSync(temporary)) rmSync(temporary, { force: true });
+  }
+}
+
+export async function requestUsbArchiveCopy({
+  filename,
+  archive,
+  env,
+  retentionBefore = null,
+  retentionCandidates = [],
+}) {
+  const requestDirectory = env.CONTROLTOWER_BACKUP_USB_REQUEST_DIRECTORY;
+  if (!requestDirectory) {
+    throw new Error('Windows host USB copy handoff is not configured.');
+  }
+  if (!/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(filename)) {
+    throw new Error('USB backup archive filename is invalid.');
+  }
+
+  mkdirSync(requestDirectory, { recursive: true });
+  const requestID = randomUUID();
+  const requestPath = path.join(requestDirectory, `request-${requestID}.json`);
+  const resultPath = path.join(requestDirectory, `result-${requestID}.json`);
+  const temporaryPath = `${requestPath}.${randomUUID()}.tmp`;
+  const sha256 = createHash('sha256').update(archive).digest('hex');
+  const request = {
+    schemaVersion: 1,
+    requestID,
+    filename,
+    sha256,
+    retentionBefore,
+    retentionCandidates,
+  };
+
+  try {
+    writeFileSync(temporaryPath, `${JSON.stringify(request)}\n`, { flag: 'wx' });
+    renameSync(temporaryPath, requestPath);
+
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      if (existsSync(resultPath)) {
+        const result = JSON.parse(readFileSync(resultPath, 'utf8'));
+        if (
+          result.schemaVersion !== 1 ||
+          result.requestID !== requestID ||
+          result.filename !== filename ||
+          result.sha256 !== sha256
+        ) {
+          throw new Error('Windows host returned an invalid USB copy confirmation.');
+        }
+        if (!['PASS', 'SKIPPED'].includes(result.status)) {
+          throw new Error(result.detail || 'Windows host could not verify the USB archive copy.');
+        }
+        return result;
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+
+    throw new Error('Windows host did not confirm the USB archive copy before the timeout.');
+  } finally {
+    for (const temporaryFile of [temporaryPath, requestPath, resultPath]) {
+      if (existsSync(temporaryFile)) unlinkSync(temporaryFile);
+    }
+  }
+}
+
+async function copyUsbArchive({
+  directory,
+  filename,
+  archive,
+  password,
+  env,
+  now,
+  retentionDays,
+  retentionCandidates,
+}) {
+  if (process.platform === 'win32') {
+    writeVerifiedArchive(directory, filename, archive, password);
+    applyRetention(directory, retentionDays, now, password);
+    return;
+  }
+
+  const retentionBefore = new Date(
+    now.getTime() - retentionDays * DAY_MS
+  ).toISOString();
+  return requestUsbArchiveCopy({
+    filename,
+    archive,
+    env,
+    retentionBefore,
+    retentionCandidates,
+  });
+}
+
+function applyRetention(directory, retentionDays, now, password) {
+  const expiresBefore = now.getTime() - retentionDays * DAY_MS;
+  let removed = 0;
+  let retainedUnverified = 0;
+  const removedArchives = [];
+  for (const filename of readdirSync(directory)) {
+    if (!/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(filename)) continue;
+    const fullPath = path.join(directory, filename);
+    const stat = lstatSync(fullPath);
+    if (stat.isFile() && stat.mtimeMs < expiresBefore) {
+      try {
+        const archive = readFileSync(fullPath);
+        verifyEncryptedBackupArchive(archive, password);
+        const sha256 = createHash('sha256').update(archive).digest('hex');
+        removedArchives.push({ filename, sha256 });
+      } catch {
+        retainedUnverified += 1;
+        continue;
+      }
+      rmSync(fullPath);
+      removed += 1;
+    }
+  }
+  return { removed, retainedUnverified, removedArchives };
+}
+
+function createBackupFilename(date, directory) {
+  const timestamp = date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  const base = `controltower-backup-${timestamp}`;
+  let filename = `${base}.ctbak`;
+  let suffix = 1;
+  while (existsSync(path.join(directory, filename))) {
+    filename = `${base}-${suffix}.ctbak`;
+    suffix += 1;
+  }
+  return filename;
+}
+
+function getBackupStatusFile(env) {
+  const directory = env.CONTROLTOWER_BACKUP_REPORT_DIRECTORY
+    ? path.resolve(env.CONTROLTOWER_BACKUP_REPORT_DIRECTORY)
+    : path.join(BACKEND_ROOT, 'reports', 'backup-recovery');
+  return path.join(directory, 'backup-state.json');
+}
+
+function saveBackupStatus(status, env) {
+  const statusFile = getBackupStatusFile(env);
+  mkdirSync(path.dirname(statusFile), { recursive: true });
+  const temporary = `${statusFile}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, `${JSON.stringify(status, null, 2)}\n`, { flag: 'wx' });
+    renameSync(temporary, statusFile);
+  } finally {
+    if (existsSync(temporary)) rmSync(temporary, { force: true });
+  }
+}
+
+export function getBackupStatus(env = process.env) {
+  const configuration = getBackupConfigurationStatus(env);
+  const statusFile = getBackupStatusFile(env);
+  if (!existsSync(statusFile)) {
+    return {
+      available: false,
+      configured: configuration.configured,
+      configurationReason: configuration.reason,
+      generatedAt: null,
+      overallStatus: 'NOT_RUN',
+      localArchive: null,
+      usbArchive: null,
+      checks: [],
+    };
+  }
+  const saved = JSON.parse(readFileSync(statusFile, 'utf8'));
+  return {
+    ...saved,
+    available: true,
+    configured: configuration.configured,
+    configurationReason: configuration.reason,
+  };
+}
+
+export async function getBackupStatusAsync(env = process.env) {
+  if (!isPostgresPersistence()) return getBackupStatus(env);
+
+  const result = await getPostgresPool().query(
+    'SELECT status_json FROM controltower_backup_status WHERE singleton_id = 1',
+  );
+  const configurationReason =
+    'Cloud PostgreSQL backup and recovery are managed by the database provider; local and USB archive backups are unavailable in hosted mode.';
+  if (!result.rowCount) {
+    return {
+      available: false,
+      configured: false,
+      configurationReason,
+      generatedAt: null,
+      overallStatus: 'NOT_CONFIGURED',
+      localArchive: null,
+      usbArchive: null,
+      checks: [{
+        name: 'PROVIDER_MANAGED_DATABASE_BACKUP',
+        status: 'NOT_VERIFIED',
+        detail: 'Configure and verify provider-side backup and restore for the Neon database.',
+      }],
+    };
+  }
+  return {
+    ...result.rows[0].status_json,
+    available: true,
+    configured: false,
+    configurationReason,
+  };
+}
+
+export async function createVerifiedBackups({
+  env = process.env,
+  now = () => new Date(),
+  getUsbDeviceStatus = queryUsbDeviceStatus,
+  copyUsbArchive: copyUsbArchiveFn = copyUsbArchive,
+} = {}) {
+  if (isPostgresPersistence()) {
+    throw new BackupServiceError(
+      503,
+      'Local and USB backup archives are unavailable in hosted PostgreSQL mode; use the configured database provider backup and recovery workflow.'
+    );
+  }
+
+  const configuration = getBackupConfiguration(env);
+  const startedAt = now();
+  const stagingDirectory = os.tmpdir();
+  const temporarySnapshotDirectory = mkdtempSync(
+    path.join(stagingDirectory, 'controltower-backup-')
+  );
+
+  try {
+    const entries = collectBackupEntries(env, temporarySnapshotDirectory);
+    const archive = encryptEntries(entries, configuration.password, startedAt.toISOString());
+    const localFilename = createBackupFilename(startedAt, configuration.localDirectory);
+    const checks = [];
+    let localArchive = null;
+    let usbArchive = null;
+    let localRetention = { removedArchives: [] };
+
+    try {
+      writeVerifiedArchive(
+        configuration.localDirectory,
+        localFilename,
+        archive,
+        configuration.password
+      );
+      localArchive = localFilename;
+      localRetention = applyRetention(
+        configuration.localDirectory,
+        configuration.retentionDays,
+        startedAt,
+        configuration.password
+      );
+      checks.push({
+        name: 'LOCAL_ENCRYPTED_ARCHIVE',
+        status: 'PASS',
+        detail: `Encrypted archive created and verified. ${localRetention.removed} expired archive(s) removed; ${localRetention.retainedUnverified} unverified or differently keyed archive(s) retained.`,
+      });
+    } catch (error) {
+      checks.push({
+        name: 'LOCAL_ENCRYPTED_ARCHIVE',
+        status: 'FAIL',
+        detail: `Local archive creation or verification failed: ${error.message}`,
+      });
+    }
+
+    let usbStatus;
+    try {
+      usbStatus = await getUsbDeviceStatus();
+    } catch (error) {
+      checks.push({
+        name: 'USB_BACKUP',
+        status: 'SKIPPED',
+        detail: `USB connection could not be verified (${error.message}). The local archive was saved; no USB copy was attempted.`,
+      });
+    }
+    if (usbStatus) {
+      const eDriveDetected =
+        usbStatus.status === 'CONNECTED' &&
+        usbStatus.devices.some(device => device.drive === 'E:');
+      if (!eDriveDetected) {
+        const detectionDetail = usbStatus.status === 'UNAVAILABLE'
+          ? usbStatus.detail || 'USB connection status is unavailable.'
+          : `Drive E: was not detected${usbStatus.devices.length
+            ? ` (detected: ${usbStatus.devices.map(device => device.drive).join(', ')})`
+            : ''}.`;
+        checks.push({
+          name: 'USB_BACKUP',
+          status: 'SKIPPED',
+          detail: `${detectionDetail} The local archive was saved; no USB copy was attempted.`,
+        });
+      } else {
+        try {
+          if (!localArchive) {
+            throw new Error('Local archive was not saved; USB handoff cannot proceed.');
+          }
+          const copyResult = await copyUsbArchiveFn({
+            directory: configuration.usbDirectory,
+            filename: localFilename,
+            archive,
+            password: configuration.password,
+            env,
+            now: startedAt,
+            retentionDays: configuration.retentionDays,
+            retentionCandidates: localRetention.removedArchives,
+          });
+          if (copyResult?.status === 'SKIPPED') {
+            checks.push({
+              name: 'USB_BACKUP',
+              status: 'SKIPPED',
+              detail: copyResult.detail || 'USB was disconnected before the Windows host could copy the archive.',
+            });
+          } else {
+            usbArchive = localFilename;
+            checks.push({
+              name: 'USB_BACKUP',
+              status: 'PASS',
+              detail: copyResult?.detail || 'Encrypted archive copied to E:\\CONTROLTOWER-BACKUPS and verified by the Windows host.',
+            });
+          }
+        } catch (error) {
+          checks.push({
+            name: 'USB_BACKUP',
+            status: 'FAIL',
+            detail: `USB archive creation or verification failed: ${error.message}`,
+          });
+        }
+      }
+    }
+
+    checks.push({
+      name: 'BACKUP_SNAPSHOT',
+      status: 'PASS',
+      detail: `${entries.length} actual database and audit/report file(s) captured and encrypted.`,
+    });
+    checks.push({
+      name: 'SCHEDULED_TASK',
+      status: 'NOT_CONFIGURED',
+      detail: 'Manual-only backups selected; no scheduled task was created.',
+    });
+    const failed = checks.filter(check => check.status === 'FAIL').length;
+    const status = {
+      generatedAt: startedAt.toISOString(),
+      overallStatus: failed === 0 ? 'HEALTHY' : 'ALERT',
+      localArchive,
+      usbArchive,
+      retentionDays: configuration.retentionDays,
+      checks,
+    };
+    saveBackupStatus(status, env);
+    return status;
+  } finally {
+    rmSync(temporarySnapshotDirectory, { recursive: true, force: true });
+  }
+}

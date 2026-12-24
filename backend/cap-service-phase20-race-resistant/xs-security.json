@@ -1,0 +1,69 @@
+{
+  "xsappname": "controltower-ai",
+  "tenant-mode": "dedicated",
+  "scopes": [
+    {
+      "name": "$XSAPPNAME.Requester",
+      "description": "Requester"
+    },
+    {
+      "name": "$XSAPPNAME.ReceiptConsumer",
+      "description": "ReceiptConsumer"
+    },
+    {
+      "name": "$XSAPPNAME.ApprovalManager",
+      "description": "ApprovalManager"
+    },
+    {
+      "name": "$XSAPPNAME.ExecutionIssuer",
+      "description": "ExecutionIssuer"
+    },
+    {
+      "name": "$XSAPPNAME.Administrator",
+      "description": "Administrator"
+    }
+  ],
+  "attributes": [],
+  "role-templates": [
+    {
+      "name": "Requester",
+      "description": "generated",
+      "scope-references": [
+        "$XSAPPNAME.Requester"
+      ],
+      "attribute-references": []
+    },
+    {
+      "name": "ReceiptConsumer",
+      "description": "generated",
+      "scope-references": [
+        "$XSAPPNAME.ReceiptConsumer"
+      ],
+      "attribute-references": []
+    },
+    {
+      "name": "ApprovalManager",
+      "description": "generated",
+      "scope-references": [
+        "$XSAPPNAME.ApprovalManager"
+      ],
+      "attribute-references": []
+    },
+    {
+      "name": "ExecutionIssuer",
+      "description": "generated",
+      "scope-references": [
+        "$XSAPPNAME.ExecutionIssuer"
+      ],
+      "attribute-references": []
+    },
+    {
+      "name": "Administrator",
+      "description": "generated",
+      "scope-references": [
+        "$XSAPPNAME.Administrator"
+      ],
+      "attribute-references": []
+    }
+  ]
+}

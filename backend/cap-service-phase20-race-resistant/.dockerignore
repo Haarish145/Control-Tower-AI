@@ -1,0 +1,8 @@
+node_modules
+secrets
+.cdsrc-private.json
+db.sqlite
+db.sqlite-*
+*.bak
+*.log
+phase20-*.sqlite

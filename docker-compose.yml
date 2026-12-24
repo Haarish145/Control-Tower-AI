@@ -1,0 +1,67 @@
+services:
+  backend:
+    build:
+      context: ./backend/cap-service-phase20-race-resistant
+    environment:
+      NODE_ENV: development
+      CONTROLTOWER_ENABLE_LOCAL_DEMO_AGENT: "true"
+      CDS_REQUIRES_DB_CREDENTIALS_URL: /app/database/application.sqlite
+      CONTROLTOWER_SAP_EXECUTION_LEDGER_PATH: /app/data/sap-execution-ledger.sqlite
+      CONTROLTOWER_SECURITY_REPORT_DIRECTORY: /app/data/security-monitor
+      CONTROLTOWER_AUDIT_CHECKPOINT_DIRECTORY: /app/data/audit-checkpoints
+      CONTROLTOWER_BACKUP_REPORT_DIRECTORY: /app/data/backup-recovery
+      CONTROLTOWER_BACKUP_LOCAL_DIR: /backups/local
+      CONTROLTOWER_BACKUP_USB_DIR: /backups/usb
+      CONTROLTOWER_BACKUP_USB_REQUEST_DIRECTORY: /app/data/backup-requests
+      CONTROLTOWER_USB_HOST_STATUS_FILE: /app/data/usb-host-status/status.json
+      CONTROLTOWER_BACKUP_PASSWORD: ${CONTROLTOWER_BACKUP_PASSWORD:-}
+      CONTROLTOWER_BACKUP_RETENTION_DAYS: "30"
+      AICORE_MODEL_NAME: ${AICORE_MODEL_NAME:-}
+      AICORE_SERVICE_KEY: ${AICORE_SERVICE_KEY:-}
+      AICORE_RESOURCE_GROUP: ${AICORE_RESOURCE_GROUP:-}
+      CONTROLTOWER_ADMIN_EMAILS: ${CONTROLTOWER_ADMIN_EMAILS:-}
+      CONTROLTOWER_SMTP_HOST: ${CONTROLTOWER_SMTP_HOST:-}
+      CONTROLTOWER_SMTP_PORT: ${CONTROLTOWER_SMTP_PORT:-587}
+      CONTROLTOWER_SMTP_USER: ${CONTROLTOWER_SMTP_USER:-}
+      CONTROLTOWER_SMTP_PASSWORD: ${CONTROLTOWER_SMTP_PASSWORD:-}
+      CONTROLTOWER_SMTP_FROM: ${CONTROLTOWER_SMTP_FROM:-}
+      CONTROLTOWER_SMTP_SECURE: ${CONTROLTOWER_SMTP_SECURE:-false}
+    command:
+      - sh
+      - -c
+      - mkdir -p /app/data/security-monitor/alerts /app/data/audit-checkpoints /app/data/backup-recovery /app/data/backup-requests && node /app/migrate-receipt-inbox.cjs /app/database/application.sqlite && node /app/migrate-admin-operations.cjs /app/database/application.sqlite && exec npm start -- --port 4004
+    restart: unless-stopped
+    expose:
+      - "4004"
+    volumes:
+      - controltower-sqlite:/app/database
+      - controltower-data:/app/data
+      - ./runtime/usb-host-status:/app/data/usb-host-status:ro
+      - ./backend/cap-service-phase20-race-resistant/.cdsrc-private.json:/app/.cdsrc-private.json:ro
+      - ./backend/cap-service-phase20-race-resistant/secrets:/app/secrets:ro
+      - type: bind
+        source: ${CONTROLTOWER_BACKUP_LOCAL_HOST_DIR:-./Backups}
+        target: /backups/local
+      - type: bind
+        source: ./runtime/backup-requests
+        target: /app/data/backup-requests
+    healthcheck:
+      test: ["CMD", "node", "-e", "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync('/app/database/application.sqlite',{readOnly:true});const ready=db.prepare('SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?').get('table','cds_outbox_Messages');db.close();if(!ready)process.exit(1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend/react-dashboard
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+
+volumes:
+  controltower-data:
+  controltower-sqlite:

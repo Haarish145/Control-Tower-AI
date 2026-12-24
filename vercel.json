@@ -1,0 +1,11 @@
+{
+  "installCommand": "npm ci --prefix frontend/react-dashboard",
+  "buildCommand": "npm run build --prefix frontend/react-dashboard",
+  "outputDirectory": "frontend/react-dashboard/dist",
+  "rewrites": [
+    {
+      "source": "/odata/:path*",
+      "destination": "https://controltower-api.onrender.com/odata/:path*"
+    }
+  ]
+}

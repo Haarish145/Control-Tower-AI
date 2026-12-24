@@ -1,0 +1,72 @@
+{
+  "name": "cap-service",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@cap-js/hana": "^3",
+    "@cap-js/sqlite": "^3.1.3",
+    "@sap-ai-sdk/orchestration": "^2.19.2",
+    "@sap/cds": "^10",
+    "@sap/xssec": "^4",
+    "7zip-bin-full": "26.6.0",
+    "jose": "^6.2.19",
+    "nodemailer": "^11.1.0"
+  },
+  "cds": {
+    "requires": {
+      "[development]": {
+        "db": {
+          "kind": "sqlite",
+          "credentials": {
+            "url": "db.sqlite"
+          },
+          "client": {
+            "timeout": 2500
+          }
+        }
+      },
+      "[production]": {
+        "auth": "xsuaa",
+        "db": {
+          "kind": "hana"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "start": "cds-serve",
+    "compile": "cds compile db srv --to csn",
+    "prepare:btp-ui": "node scripts/prepare-btp-ui.mjs",
+    "build:production": "cds build --production",
+    "test:concurrency": "node phase20-concurrency-isolated-test.cjs",
+    "test:replay": "node phase20-replay-isolated-test.cjs",
+    "test:execution-assignment": "node --test test/execution-assignment-migration.test.mjs",
+    "test:receipt-inbox-migration": "node --test test/receipt-inbox-migration.test.mjs",
+    "test:admin-operations": "node --test test/admin-operations.test.mjs test/admin-operations-migration.test.mjs",
+    "migrate:admin-operations": "node migrate-admin-operations.cjs",
+    "test:audit-checkpoints": "node --test test/audit-checkpoint-service.test.mjs",
+    "test:security": "npm run test:concurrency && npm run test:replay",
+    "test:usb-monitor": "node --test test/usb-device-monitor.test.mjs",
+    "test:usb-dashboard-live": "node --test test/usb-dashboard-live.test.mjs",
+    "test:approval-assignment": "node --test test/approval-assignment.test.mjs",
+    "test:btp-config": "node --test test/btp-configuration.test.mjs",
+    "test:sap-simulator": "node --test test/sap-execution-boundary.test.mjs",
+    "test:e2e": "node test/e2e-workflow.mjs",
+    "migrate:execution-assignment": "node migrate-execution-assignment.cjs",
+    "test:kill-switch": "node test/kill-switch.test.mjs",
+    "test:policy": "node test/policy-engine.test.mjs",
+    "test:ai-proposal": "node --test test/ai-proposal.test.mjs",
+    "test:policy-amounts": "node --test test/policy-amount-decision.test.mjs",
+    "test:security-monitor": "node --test test/security-monitor.test.mjs",
+    "test:security-monitor-live": "node test/security-monitor-live.test.mjs",
+    "test:backup-service": "node --test test/backup-service.test.mjs",
+    "test:backup-live": "node test/backup-live.test.mjs",
+    "test:ai-proposal-live": "node test/ai-proposal-live.test.mjs",
+    "migrate:kill-switch": "node migrate-agent-suspension.cjs",
+    "migrate:policy-engine": "node migrate-policy-engine.cjs"
+  },
+  "private": true,
+  "devDependencies": {
+    "@sap/cds-dk": "^10"
+  }
+}

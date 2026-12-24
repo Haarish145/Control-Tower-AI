@@ -1,0 +1,13 @@
+const issueAndBindAuthorizationReceipt = async ({ authorization, requestID, transactionHash, actionType, authorizationType }) => {
+    if (authorization.receiptJTI) return { bound: false, reason: 'RECEIPT_ALREADY_BOUND' };
+    const receipt = await issueAuthorizationReceipt({ requestID, transactionHash, actionType, authorizationType });
+    const receiptClaims = JSON.parse(Buffer.from(receipt.split('.')[1], 'base64url').toString('utf8'));
+    const receiptJTI = receiptClaims.jti;
+    const receiptExpiresAt = new Date(receiptClaims.exp * 1000);
+    if (!receiptJTI || receiptJTI.length !== 36 || !Number.isFinite(receiptClaims.exp)) throw new Error('Generated authorization receipt claims are invalid');
+    const affected = await UPDATE(ExecutionAuthorizations).set({ receiptJTI }).where({ ID: authorization.ID, status: 'AUTHORIZED', authorizationType, receiptJTI: null });
+    if (affected !== 1) return { bound: false, reason: 'RECEIPT_BINDING_CONFLICT' };
+    const savedAuthorization = await SELECT.one.from(ExecutionAuthorizations).where({ ID: authorization.ID });
+    if (!savedAuthorization || savedAuthorization.receiptJTI !== receiptJTI || savedAuthorization.payloadHash !== transactionHash || savedAuthorization.status !== 'AUTHORIZED' || savedAuthorization.authorizationType !== authorizationType) throw new Error('Authorization receipt JTI binding verification failed');
+    return { bound: true, receipt, receiptJTI, receiptExpiresAt };
+};

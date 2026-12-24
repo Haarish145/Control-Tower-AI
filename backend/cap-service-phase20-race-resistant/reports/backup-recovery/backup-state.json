@@ -1,0 +1,29 @@
+{
+  "generatedAt": "2026-12-17T12:12:57.736Z",
+  "overallStatus": "HEALTHY",
+  "localArchive": "controltower-backup-20261217T121257Z.ctbak",
+  "usbArchive": "controltower-backup-20261217T121257Z.ctbak",
+  "retentionDays": 30,
+  "checks": [
+    {
+      "name": "LOCAL_ENCRYPTED_ARCHIVE",
+      "status": "PASS",
+      "detail": "Encrypted archive created and verified. 0 expired archive(s) removed; 0 unverified or differently keyed archive(s) retained."
+    },
+    {
+      "name": "USB_BACKUP",
+      "status": "PASS",
+      "detail": "Independent USB archive created and verified. 0 expired archive(s) removed; 0 unverified or differently keyed archive(s) retained."
+    },
+    {
+      "name": "BACKUP_SNAPSHOT",
+      "status": "PASS",
+      "detail": "21 actual database and audit/report file(s) captured and encrypted."
+    },
+    {
+      "name": "SCHEDULED_TASK",
+      "status": "NOT_CONFIGURED",
+      "detail": "Manual-only backups selected; no scheduled task was created."
+    }
+  ]
+}

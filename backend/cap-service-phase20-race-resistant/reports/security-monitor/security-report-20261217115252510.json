@@ -1,0 +1,19 @@
+{
+  "generatedAt": "2026-12-17T11:52:52.513Z",
+  "overallStatus": "HEALTHY",
+  "passed": 2,
+  "failed": 0,
+  "total": 2,
+  "checks": [
+    {
+      "name": "Concurrent receipt consumption protection",
+      "status": "PASS",
+      "detail": "The isolated security regression check passed."
+    },
+    {
+      "name": "Duplicate receipt replay protection",
+      "status": "PASS",
+      "detail": "The isolated security regression check passed."
+    }
+  ]
+}
