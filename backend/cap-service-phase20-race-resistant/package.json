@@ -39,7 +39,13 @@
         },
         "db": {
           "impl": "@cap-js/postgres",
-          "kind": "postgres"
+          "kind": "postgres",
+          "pool": {
+            "acquireTimeoutMillis": 30000
+          },
+          "client": {
+            "connectionTimeoutMillis": 10000
+          }
         }
       }
     }
