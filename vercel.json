@@ -5,7 +5,7 @@
   "rewrites": [
     {
       "source": "/odata/:path*",
-      "destination": "https://controltower-api.onrender.com/odata/:path*"
+      "destination": "https://controltower-api-mk4p.onrender.com/odata/:path*"
     }
   ]
 }

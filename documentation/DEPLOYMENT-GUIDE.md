@@ -178,8 +178,9 @@ Blueprint for a hosted demo. This is not a production deployment: Render Free
 services sleep when idle, Neon and Auth0 enforce changing free-plan quotas, and
 provider free plans do not provide an uptime or recovery guarantee. Check the
 current provider limits before relying on the service for important data. The
-Render service named `controltower-api` is the target of the Vercel rewrite;
-if its public hostname changes, update `vercel.json` and redeploy Vercel.
+Render service named `controltower-api` is the target of the Vercel rewrite.
+Its current public hostname is `controltower-api-mk4p.onrender.com`; if it
+changes, update both Vercel config files and redeploy Vercel.
 
 The hosted backend uses Auth0 Bearer tokens and Neon PostgreSQL. SQLite remains
 the local development mode. Never expose the database URL, Auth0 client secret
@@ -231,7 +232,7 @@ UI. Never place private PEM files in the repository.
 1. Connect the repository to Render and create a Blueprint from `render.yaml`.
 2. Set `DATABASE_URL`, `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, and the four signing
    key variables on the `controltower-api` service.
-3. Deploy and wait for the Render health check at `/healthz`.
+3. Deploy and wait for the Render health check at `/health`.
 4. Confirm the service logs show successful CAP database deployment, sidecar
    migration, and startup. A sleeping free service may take time to wake.
 
@@ -240,9 +241,9 @@ does not create or link a database automatically.
 
 ### 5. Deploy the Vercel dashboard
 
-1. Import the same repository into Vercel with the repository root as the
-   project root. `vercel.json` installs/builds the React app from
-   `frontend/react-dashboard` and proxies `/odata/*` to Render.
+1. Import the `frontend/react-dashboard` project as a **single project** in
+   Vercel, with `frontend/react-dashboard` as its root directory and Vite as
+   its framework preset. Its local `vercel.json` proxies `/odata/*` to Render.
 2. Add these Vercel **build** environment variables:
    `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID`, and `VITE_AUTH0_AUDIENCE`.
 3. Deploy, then add the resulting Vercel domain to the Auth0 SPA allowlists and
@@ -250,8 +251,9 @@ does not create or link a database automatically.
 4. Sign in with each assigned role and verify that forbidden operations are
    denied by the API, not merely hidden by the dashboard.
 
-The Vercel rewrite currently targets `https://controltower-api.onrender.com`.
-Change it if Render assigns a different service hostname.
+The Vercel rewrites currently target
+`https://controltower-api-mk4p.onrender.com`. Change the destination in both
+`vercel.json` files if Render assigns a different service hostname.
 
 ### Hosted-mode boundaries and verification
 
