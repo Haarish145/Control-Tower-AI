@@ -254,6 +254,11 @@ export async function getSecurityDashboard() {
   const checkpoints = await getAuditCheckpointData();
   const usbDevice = await getUsbDeviceStatus();
   const backup = await getBackupStatusAsync();
+  const deploymentSource = isPostgresPersistence()
+    ? { providerBackupRecovery: backup.providerRecovery?.available === true }
+    : {
+        removableStorage: ['CONNECTED', 'NOT_CONNECTED'].includes(usbDevice.status),
+      };
 
   return {
     dashboard: 'CONTROLTOWER AI SECURITY OPERATIONS',
@@ -270,7 +275,7 @@ export async function getSecurityDashboard() {
       alertState: alerts.state !== null,
       keyRegistry: keys.available,
       checkpointDirectory: checkpoints.available,
-      removableStorage: ['CONNECTED', 'NOT_CONNECTED'].includes(usbDevice.status)
+      ...deploymentSource,
     }
   };
 }

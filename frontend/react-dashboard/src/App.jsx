@@ -3410,6 +3410,7 @@ function BackupRecoveryPage({
       LOCAL_ENCRYPTED_ARCHIVE: 'Local encrypted archive',
       USB_BACKUP: 'External USB backup',
       SCHEDULED_TASK: 'Scheduled checkpoint task',
+      NEON_POINT_IN_TIME_RECOVERY: 'Neon point-in-time recovery',
     }[name] ?? name
   }
 
@@ -3444,6 +3445,20 @@ function BackupRecoveryPage({
       </section>
       {backupData?.configurationReason && !backupData.configured && (
         <p className="operation-error" role="status">{backupData.configurationReason}</p>
+      )}
+      {backupData?.providerRecovery && (
+        <section className={`provider-recovery-card ${backupData.providerRecovery.available ? 'available' : ''}`}>
+          <Database size={19} />
+          <div>
+            <strong>Neon point-in-time recovery: {backupData.providerRecovery.status}</strong>
+            <p>{backupData.providerRecovery.detail}</p>
+            {backupData.providerRecovery.historyRetentionLabel && (
+              <small>
+                History window: {backupData.providerRecovery.historyRetentionLabel}
+              </small>
+            )}
+          </div>
+        </section>
       )}
       {backupMessage && <p role="status" aria-live="polite">{backupMessage}</p>}
       {backupError && <p className="operation-error" role="alert">{backupError}</p>}

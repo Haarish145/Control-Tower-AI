@@ -2624,6 +2624,41 @@
   margin: 5px 0 0;
 }
 
+.provider-recovery-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border: 1px solid #f0dfb8;
+  border-radius: 9px;
+  background: #fffaf0;
+  color: #8d681d;
+}
+
+.provider-recovery-card.available {
+  border-color: #d3eadf;
+  background: #f0faf6;
+  color: #087f69;
+}
+
+.provider-recovery-card > svg {
+  flex-shrink: 0;
+}
+
+.provider-recovery-card strong {
+  font-size: 11px;
+}
+
+.provider-recovery-card p,
+.provider-recovery-card small {
+  display: block;
+  margin: 5px 0 0;
+  color: #68778a;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
 @media (max-width: 1000px) {
   .backup-summary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

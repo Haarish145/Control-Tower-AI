@@ -26,6 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getUsbDeviceStatus as queryUsbDeviceStatus } from './usb-device-monitor.js';
 import { getPostgresPool, isPostgresPersistence } from './postgres-persistence.js';
+import { getNeonPitrStatus } from './neon-pitr-status.js';
 
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAX_BACKUP_BYTES = 250 * 1024 * 1024;
@@ -508,29 +509,45 @@ export async function getBackupStatusAsync(env = process.env) {
   const result = await getPostgresPool().query(
     'SELECT status_json FROM controltower_backup_status WHERE singleton_id = 1',
   );
+  const providerRecovery = await getNeonPitrStatus({ env });
   const configurationReason =
     'Cloud PostgreSQL backup and recovery are managed by the database provider; local and USB archive backups are unavailable in hosted mode.';
+  const providerCheck = {
+    name: 'NEON_POINT_IN_TIME_RECOVERY',
+    status: providerRecovery.available ? 'PASS' : 'NOT_VERIFIED',
+    detail: providerRecovery.detail,
+  };
   if (!result.rowCount) {
     return {
       available: false,
       configured: false,
-      configurationReason,
+      configurationReason: providerRecovery.available
+        ? configurationReason
+        : `${configurationReason} ${providerRecovery.detail}`,
       generatedAt: null,
       overallStatus: 'NOT_CONFIGURED',
       localArchive: null,
       usbArchive: null,
-      checks: [{
-        name: 'PROVIDER_MANAGED_DATABASE_BACKUP',
-        status: 'NOT_VERIFIED',
-        detail: 'Configure and verify provider-side backup and restore for the Neon database.',
-      }],
+      providerRecovery,
+      checks: [providerCheck],
     };
   }
+  const savedStatus = result.rows[0].status_json;
   return {
-    ...result.rows[0].status_json,
+    ...savedStatus,
     available: true,
     configured: false,
     configurationReason,
+    providerRecovery,
+    checks: [
+      ...(Array.isArray(savedStatus.checks)
+        ? savedStatus.checks.filter(check =>
+            check.name !== 'PROVIDER_MANAGED_DATABASE_BACKUP' &&
+            check.name !== 'NEON_POINT_IN_TIME_RECOVERY'
+          )
+        : []),
+      providerCheck,
+    ],
   };
 }
 

@@ -220,8 +220,19 @@ source control, or chat. Configure secrets only in the provider dashboards.
 Create a Neon PostgreSQL project and database, copy its TLS-required connection
 string, and set it as Render's `DATABASE_URL`. Do not commit the URL. The
 Render startup applies the CAP schema and creates the PostgreSQL sidecar tables.
-Verify that Neon backups/restore are configured and test a restore separately;
-the application cannot verify provider backup policy from its database URL.
+Set `NEON_API_KEY` and `NEON_PROJECT_ID` in the Render backend environment so
+the application can query Neon project settings using the read-only
+`GET /projects/{project_id}` API. The Security Overview counts Neon recovery as
+available only when the API confirms a positive `history_retention_seconds`
+window. The Backup & Recovery page shows the current history window and states
+that this check does not perform a restore drill. Keep the API key in Render's
+secret environment, never in Vercel, source control, or chat.
+
+Neon's history window enables point-in-time recovery within the configured
+retention period. Confirm its duration and cost in Neon, and perform a restore
+drill separately in a non-production branch before claiming recovery testing
+is complete. The dashboard check verifies provider access and configuration,
+not the successful completion of a restore.
 
 ### 3. Provision signing keys
 
@@ -242,8 +253,9 @@ UI. Never place private PEM files in the repository.
 ### 4. Deploy the Render API
 
 1. Connect the repository to Render and create a Blueprint from `render.yaml`.
-2. Set `DATABASE_URL`, `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, and the four signing
-   key variables on the `controltower-api` service.
+2. Set `DATABASE_URL`, `NEON_API_KEY`, `NEON_PROJECT_ID`, `AUTH0_DOMAIN`,
+   `AUTH0_AUDIENCE`, and the four signing key variables on the `controltower-api`
+   service.
 3. Deploy and wait for the Render health check at `/health`.
 4. Confirm the service logs show successful CAP database deployment, sidecar
    migration, and startup. A sleeping free service may take time to wake.
@@ -273,9 +285,10 @@ Hosted simulator replay protection, audit checkpoint chains, security-monitor
 reports, alert state, and alert history use PostgreSQL. The simulator still
 does not call an SAP system: real ABAP/RAP connectivity and contracts remain
 unverified. The local Windows/USB encrypted-backup workflow is disabled in
-hosted mode; the Security dashboard reports provider-managed database backup
-as unverified until the operator configures and tests it in Neon. Free Render
-ephemeral filesystems are not a backup destination.
+hosted mode. In hosted mode, the fifth dashboard source is the live Neon
+point-in-time recovery configuration check; the local Windows USB monitor is
+not available to the Render Linux service. Free Render ephemeral filesystems
+are not a backup destination.
 
 Before calling the hosted demo verified, run the backend and frontend tests,
 deploy the services, then exercise login, each role boundary, policy and
