@@ -2598,13 +2598,13 @@ function DemoAgentSetupPage({ authCredentials }) {
     authCredentials,
     30000
   )
-  const [currency, setCurrency] = useState('INR')
+  const [currency, setCurrency] = useState('')
   const [ranges, setRanges] = useState({
-    allowFrom: '0',
-    allowTo: '50000',
-    approvalFrom: '50000.01',
-    approvalTo: '100000',
-    denyFrom: '100000.01',
+    allowFrom: '',
+    allowTo: '',
+    approvalFrom: '',
+    approvalTo: '',
+    denyFrom: '',
     denyTo: '',
   })
   const [selectedSetupID, setSelectedSetupID] = useState(null)
@@ -2720,7 +2720,12 @@ function DemoAgentSetupPage({ authCredentials }) {
         <form className="agent-setup-form" onSubmit={createSetup}>
           <label>
             Currency
-            <select value={currency} onChange={event => setCurrency(event.target.value)}>
+            <select
+              required
+              value={currency}
+              onChange={event => setCurrency(event.target.value)}
+            >
+              <option value="">Choose currency</option>
               <option value="INR">INR · ₹</option>
               <option value="USD">USD · $</option>
               <option value="AED">AED</option>
