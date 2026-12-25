@@ -37,8 +37,20 @@ On the Operations page, Requesters select an active agent from a limited
 read-only catalog; Administrators select agents from the full live `Agents`
 registry for management. Both lists refresh every 30 seconds and fail closed
 when unavailable. The agent kill switch lists registry entries with their
-current status and only enables the action appropriate to that status. The
-full `Agents` API remains administrator-only and read-only.
+current status and only enables the action appropriate to that status.
+Requesters can read the agent catalog but only Administrators can create,
+update, or delete agents or permissions through CAP.
+
+Administrators can open **Agent Setup** and select **Create demo agent** to
+provision the hosted simulator needed for request testing. This creates an
+active `ControlTower Demo Simulator`, an active `PURCHASE` permission for INR
+up to 100,000, and a bounded demo policy that requires approval above INR
+50,000. Provisioning is idempotent and does not replace an applicable policy.
+If a future active INR purchase policy takes precedence, setup stops and asks
+the Administrator to review the policy rather than silently changing it. This
+agent only enables the simulator workflow; it does not connect SAP or configure
+an AI provider. The provision action and agent write operations require the
+Administrator role at the CAP API.
 
 For local development, configure a dedicated mock-auth user with the
 `Requester` role in the private `.cdsrc-private.json`; do not add that role to

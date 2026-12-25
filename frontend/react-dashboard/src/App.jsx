@@ -319,6 +319,7 @@ const navigation = [
   { label: 'Alert History', icon: Bell },
   { label: 'Operations', icon: LockKeyhole },
   { label: 'Admin Operations', icon: FileCheck2 },
+  { label: 'Agent Setup', icon: Server },
 ]
 
 const OPERATIONS_ROLES = ['Requester', 'ApprovalManager', 'ExecutionIssuer', 'ReceiptConsumer']
@@ -700,6 +701,8 @@ function App({ auth0 }) {
   />
 ) : currentPage === 'Master Tracker' ? (
   <MasterTrackerPage />
+) : currentPage === 'Agent Setup' ? (
+<DemoAgentSetupPage authCredentials={requestCredentials} />
 ) : currentPage === 'Admin Operations' ? (
   <AdminOperationsPage authCredentials={requestCredentials} />
 ) : currentPage === 'Operations' ? (
@@ -2582,6 +2585,93 @@ function MasterTrackerPage() {
             </div>
           ))}
         </div>
+      </section>
+    </div>
+  )
+}
+
+function DemoAgentSetupPage({ authCredentials }) {
+  const agentCatalog = useEntityQueue(
+    'Agents?$select=ID,agentName,status&$orderby=agentName',
+    true,
+    authCredentials,
+    30000
+  )
+  const [provisioning, setProvisioning] = useState(false)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState(null)
+  const demoAgent = agentCatalog.items.find(
+    agent => agent.agentName === 'ControlTower Demo Simulator'
+  )
+
+  const provision = async () => {
+    setProvisioning(true)
+    setError('')
+    setResult(null)
+    try {
+      const response = await fetch('/odata/v4/control-tower/provisionDemoAgent', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...await getRequestAuthHeaders(authCredentials),
+        },
+        body: JSON.stringify({}),
+      })
+      const envelope = await response.json()
+      if (!response.ok) {
+        throw new Error(envelope.error?.message || `Agent setup failed with HTTP ${response.status}`)
+      }
+
+      const value = envelope.value ?? envelope
+      if (!value.agentID || value.status !== 'ACTIVE') {
+        throw new Error('Agent setup returned an incomplete result')
+      }
+      setResult(value)
+      agentCatalog.refresh()
+    } catch (provisionError) {
+      setError(provisionError.message || 'Unable to provision the demo agent')
+    } finally {
+      setProvisioning(false)
+    }
+  }
+
+  return (
+    <div className="operations-grid">
+      <section className="operation-card">
+        <h2>Hosted demo agent</h2>
+        <p>
+          Provision a bounded simulator agent, its INR purchase permission, and
+          the matching demo policy. This does not connect to SAP or configure an
+          AI provider.
+        </p>
+        {agentCatalog.loading && <p>Checking the agent registry...</p>}
+        {agentCatalog.error && (
+          <span className="operation-error" role="alert">
+            Could not load the agent registry: {agentCatalog.error}
+          </span>
+        )}
+        {demoAgent && (
+          <div className="operation-queue-item">
+            <strong>{demoAgent.agentName}</strong>
+            <span>{demoAgent.status || 'Status unavailable'} · {demoAgent.ID}</span>
+          </div>
+        )}
+        <div className="operation-result">
+          <strong>Demo limits</strong>
+          <p>INR PURCHASE · up to INR 100,000 · approval required above INR 50,000</p>
+        </div>
+        {error && <span className="operation-error" role="alert">{error}</span>}
+        {result && (
+          <p className="operation-success" role="status">
+            {result.alreadyProvisioned ? 'Demo agent is already provisioned.' : 'Demo agent provisioned.'}
+            {' '}Policy {result.policyVersion} · maximum {result.currency} {result.maximumAmount}
+            {' '}· approval above {result.currency} {result.approvalAboveAmount}.
+          </p>
+        )}
+        <button type="button" onClick={provision} disabled={provisioning}>
+          {provisioning ? 'Provisioning...' : demoAgent ? 'Provision / verify demo setup' : 'Create demo agent'}
+        </button>
       </section>
     </div>
   )

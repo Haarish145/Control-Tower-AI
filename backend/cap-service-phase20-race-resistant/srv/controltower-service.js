@@ -33,6 +33,10 @@ import {
     isAssignedApprover
 } from './lib/approval-assignment.js';
 import { seedLocalDemoAgent } from './lib/local-demo-agent-seed.js';
+import {
+    DemoAgentProvisioningError,
+    provisionDemoAgent
+} from './lib/demo-agent-provisioning.js';
 import { evaluatePolicyAmount } from './lib/policy-amount-decision.js';
 const { SELECT, UPDATE, INSERT, DELETE } = cds.ql;
 
@@ -3269,6 +3273,29 @@ if (authorizationType === 'MANAGER_APPROVED') {
     };
 });
 
+
+        this.on('provisionDemoAgent', async (req) => {
+            if (!userIsAdmin(req.user)) {
+                return req.reject(403, 'Administrator role required');
+            }
+
+            try {
+                return await provisionDemoAgent({
+                    findOne: (entity, where) =>
+                        cds.db.run(SELECT.one.from(entity).where(where)),
+                    findMany: (entity, where) =>
+                        cds.db.run(SELECT.from(entity).where(where)),
+                    insert: (entity, values) =>
+                        cds.db.run(INSERT.into(entity).entries(values)),
+                    actor: req.user.id,
+                });
+            } catch (error) {
+                if (error instanceof DemoAgentProvisioningError) {
+                    return req.reject(409, error.message);
+                }
+                throw error;
+            }
+        });
 
         // Read-only Security Operations Dashboard endpoint
         this.on('createVerifiedBackups', async (req) => {

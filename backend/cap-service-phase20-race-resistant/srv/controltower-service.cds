@@ -139,11 +139,30 @@ type ExecutionIssuerAssignmentResult : {
 service ControlTowerService {
 
     @cds.redirection.target
-    @requires: ['Administrator', 'Requester']
+    @restrict: [
+        { grant: 'READ', to: ['Administrator', 'Requester'] },
+        { grant: ['CREATE', 'UPDATE', 'DELETE'], to: 'Administrator' }
+    ]
     entity Agents as projection on db.AgentRegistry;
 
     @requires: 'Administrator'
     entity Permissions as projection on db.AgentPermission;
+
+    type DemoAgentProvisioningResult : {
+        agentID            : UUID;
+        agentName          : String(100);
+        status             : String(20);
+        actionType         : String(60);
+        currency           : String(3);
+        maximumAmount      : Decimal(15,2);
+        approvalAboveAmount: Decimal(15,2);
+        policyVersion      : String(20);
+        alreadyProvisioned : Boolean;
+        policyCreated      : Boolean;
+    };
+
+    @requires: 'Administrator'
+    action provisionDemoAgent() returns DemoAgentProvisioningResult;
 
     @requires: ['Administrator', 'Requester']
     entity Requests as projection on db.ActionRequest;
