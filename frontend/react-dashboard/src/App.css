@@ -752,6 +752,14 @@
   letter-spacing: -.5px;
 }
 
+.metric-card > strong.metric-key-value {
+  min-width: 0;
+  font-size: clamp(9px, 0.75vw, 12px);
+  line-height: 1.35;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
 .metric-card > small {
   display: block;
   color: #9aa5b4;

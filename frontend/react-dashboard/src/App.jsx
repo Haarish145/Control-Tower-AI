@@ -814,6 +814,7 @@ function App({ auth0 }) {
               label="Active signing key"
               value={keys?.activeKeyID ?? 'Unavailable'}
               note={`${keys?.keys?.length ?? 0} registered keys`}
+              valueClassName="metric-key-value"
             />
             <Metric
               icon={FileCheck2}
@@ -2677,13 +2678,13 @@ function DemoAgentSetupPage({ authCredentials }) {
   )
 }
 
-function Metric({ icon: Icon, label, value, note }) {
+function Metric({ icon: Icon, label, value, note, valueClassName = '' }) {
   return (
     <div className="metric-card">
       <div className="metric-top">
         <span>{label}</span><Icon size={19} />
       </div>
-      <strong>{value}</strong>
+      <strong className={valueClassName}>{value}</strong>
       <small>{note}</small>
     </div>
   )
