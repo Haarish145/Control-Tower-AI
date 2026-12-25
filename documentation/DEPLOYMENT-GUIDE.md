@@ -26,12 +26,15 @@ approved identity-provider role collections before production use.
 
 Requesters submit requests without an issuer assignment. CONTROLTOWER evaluates
 each request, and the Administrator then assigns an ExecutionIssuer through the
-management queue. The assignment must match the authenticated principal when
-that issuer authorizes or executes; both manager-approved and automatic paths
-enforce it. Direct assignment changes through the public Requests API are
-rejected. Administrator access is not an operational-role override; assign
-Approval Manager, Execution Issuer, or Receipt Consumer separately when those
-duties are intended.
+management queue. An assigned request that requires approval appears in the
+issuer's worklist as **Waiting for Approval Manager**; authorization becomes
+available only after the Approval Manager approves it. Requests that do not
+require approval appear as ready for issuer authorization. The assignment must
+match the authenticated principal when that issuer authorizes or executes; both
+manager-approved and automatic paths enforce it. Direct assignment changes
+through the public Requests API are rejected. Administrator access is not an
+operational-role override; assign Approval Manager, Execution Issuer, or
+Receipt Consumer separately when those duties are intended.
 
 On the Operations page, Requesters select an active agent from a limited
 read-only catalog; Administrators select agents from the full live `Agents`

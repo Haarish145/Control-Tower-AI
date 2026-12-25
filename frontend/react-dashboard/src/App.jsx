@@ -2237,7 +2237,7 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
 
         {isExecutionIssuer && (
           <section className="operation-card">
-            <h2>Execution approval · {executionIssuerQueue.items.length} pending</h2>
+            <h2>Assigned requests · {executionIssuerQueue.items.length}</h2>
             <button
               type="button"
               disabled={running || executionIssuerQueue.loading}
@@ -2245,37 +2245,48 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
             >
               Refresh approvals
             </button>
-            <div className="operation-queue" aria-label="Pending execution approvals assigned to this issuer">
+            <div className="operation-queue" aria-label="Requests assigned to this issuer">
               {executionIssuerQueue.items.map(item => (
-                <button
-                  type="button"
-                  className="operation-queue-item"
-                  key={item.requestID}
-                  disabled={running}
-                  aria-pressed={
-                    requestID === item.requestID &&
-                    (executionApprovalID || '') === (item.approvalID || '')
-                  }
-                  onClick={() => {
-                    setApprovalID(item.approvalID || '')
-                    setRequestID(item.requestID)
-                    setReceipt('')
-                    setResult(null)
-                  }}
-                >
-                  <strong>
-                    {item.approvalID
-                      ? `PENDING · ${item.approvalID}`
-                      : 'PENDING · NO APPROVAL REQUIRED'}
-                  </strong>
-                  <span>Request {item.requestID} · requester {item.requestedBy}</span>
-                  {!item.canAuthorize && (
-                    <span className="operation-error" role="alert">{item.reason}</span>
-                  )}
-                </button>
+                item.workflowStatus === 'WAITING_FOR_APPROVAL'
+                  ? (
+                    <div className="operation-queue-item" key={item.requestID}>
+                      <strong>WAITING FOR APPROVAL MANAGER</strong>
+                      <span>Request {item.requestID} · requester {item.requestedBy}</span>
+                      <span>{item.actionType} · {item.currency} {item.amount}</span>
+                      <span>Execution authorization will be available after approval.</span>
+                    </div>
+                  )
+                  : (
+                    <button
+                      type="button"
+                      className="operation-queue-item"
+                      key={item.requestID}
+                      disabled={running}
+                      aria-pressed={
+                        requestID === item.requestID &&
+                        (executionApprovalID || '') === (item.approvalID || '')
+                      }
+                      onClick={() => {
+                        setApprovalID(item.approvalID || '')
+                        setRequestID(item.requestID)
+                        setReceipt('')
+                        setResult(null)
+                      }}
+                    >
+                      <strong>
+                        {item.approvalID
+                          ? `PENDING · ${item.approvalID}`
+                          : 'PENDING · NO APPROVAL REQUIRED'}
+                      </strong>
+                      <span>Request {item.requestID} · requester {item.requestedBy}</span>
+                      {!item.canAuthorize && (
+                        <span className="operation-error" role="alert">{item.reason}</span>
+                      )}
+                    </button>
+                  )
               ))}
               {!executionIssuerQueue.items.length && !executionIssuerQueue.error && (
-                <span>No pending approvals are assigned to your account.</span>
+                <span>No requests are assigned to your account.</span>
               )}
               {executionIssuerQueue.error && (
                 <span className="operation-error" role="alert">{executionIssuerQueue.error}</span>

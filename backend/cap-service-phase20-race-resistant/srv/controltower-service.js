@@ -1453,6 +1453,23 @@ this.on('getExecutionIssuerQueue', async (req) => {
             .where({ request_ID: actionRequest.ID })
             .orderBy({ requestedAt: 'desc' });
 
+        if (approval?.status === 'PENDING') {
+            items.push({
+                approvalID: approval.ID,
+                requestID: actionRequest.ID,
+                approvalStatus: approval.status,
+                workflowStatus: 'WAITING_FOR_APPROVAL',
+                requestedBy: actionRequest.requestedBy,
+                assignedExecutionIssuer: actionRequest.assignedExecutionIssuer,
+                actionType: actionRequest.actionType,
+                amount: actionRequest.amount,
+                currency: actionRequest.currency,
+                canAuthorize: false,
+                reason: 'Waiting for an Approval Manager decision before execution authorization.',
+            });
+            continue;
+        }
+
         if (approval?.status === 'APPROVED') {
             const existingAuthorization = await SELECT.one
                 .from(ExecutionAuthorizations)

@@ -241,6 +241,26 @@ async function main() {
     issuerID: 'EXECUTION_ISSUER_TEST_USER',
   })
 
+  const issuerQueueBeforeManagerApprovalResponse = await call(
+    'EXECUTION_ISSUER_TEST_USER',
+    '/getExecutionIssuerQueue',
+    'POST',
+    {},
+  )
+  const issuerQueueBeforeManagerApproval = JSON.parse(
+    issuerQueueBeforeManagerApprovalResponse.value,
+  )
+  const waitingForManagerApproval = issuerQueueBeforeManagerApproval.find(
+    item => item.requestID === requestID,
+  )
+  if (
+    !waitingForManagerApproval ||
+    waitingForManagerApproval.workflowStatus !== 'WAITING_FOR_APPROVAL' ||
+    waitingForManagerApproval.canAuthorize !== false
+  ) {
+    throw new Error('Assigned issuer was not shown that the request is waiting for manager approval')
+  }
+
   const approvals = await call('PROCUREMENT_MANAGER_01', '/ApprovalRequests?$top=20&$orderby=requestedAt desc')
   if (approvals.value.some(item =>
     item.assignedApprover !== 'PROCUREMENT_MANAGER_01' &&
