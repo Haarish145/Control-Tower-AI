@@ -1,5 +1,7 @@
 
 .app-shell {
+  width: 100%;
+  min-width: 0;
   min-height: 100vh;
   display: flex;
   background: #f5f7fb;
@@ -7,8 +9,8 @@
 }
 
 .sidebar {
+  flex: 0 0 250px;
   width: 250px;
-  flex-shrink: 0;
   background: #101b2d;
   color: #d5deed;
   display: flex;
@@ -153,11 +155,13 @@
 }
 
 .main-area {
-  flex: 1;
+  flex: 1 1 0%;
   min-width: 0;
+  max-width: 100%;
 }
 
 .topbar {
+  min-width: 0;
   height: 70px;
   padding: 0 35px;
   background: #ffffff;
@@ -167,9 +171,15 @@
   justify-content: space-between;
 }
 
+.topbar-left {
+  min-width: 0;
+}
+
 .breadcrumb {
+  min-width: 0;
   color: #8490a2;
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .breadcrumb span {
@@ -178,9 +188,15 @@
 }
 
 .topbar-actions {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 17px;
+}
+
+.user-label {
+  min-width: 0;
+  max-width: clamp(120px, 18vw, 240px);
 }
 
 .preview-indicator {
@@ -229,6 +245,9 @@
 }
 
 .user-label strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
 }
 
@@ -259,9 +278,11 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
+  min-width: 0;
 }
 
 .operation-card {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -470,6 +491,7 @@
 
 .operation-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -606,7 +628,9 @@
 }
 
 .content {
-  max-width: 1550px;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
   margin: auto;
   padding: 28px 35px 20px;
 }
@@ -647,9 +671,11 @@
 
 .page-heading {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 24px;
+  min-width: 0;
 }
 
 .eyebrow {
@@ -692,6 +718,7 @@
 }
 
 .status-panel {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 17px;
@@ -715,6 +742,7 @@
 
 .status-copy {
   flex: 1;
+  min-width: 0;
 }
 
 .status-copy > span {
@@ -776,9 +804,11 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 15px;
   margin-bottom: 19px;
+  min-width: 0;
 }
 
 .metric-card {
+  min-width: 0;
   background: #fff;
   border: 1px solid #e9edf3;
   border-radius: 10px;
@@ -827,9 +857,17 @@
   grid-template-columns: minmax(0, 1.2fr) minmax(300px, .8fr);
   gap: 17px;
   align-items: start;
+  min-width: 0;
+}
+
+.dashboard-grid > *,
+.right-column,
+.right-column > * {
+  min-width: 0;
 }
 
 .panel {
+  min-width: 0;
   background: #fff;
   border: 1px solid #e8edf3;
   border-radius: 10px;
@@ -1131,6 +1169,7 @@
 
 @media (max-width: 1100px) {
   .sidebar {
+    flex-basis: 220px;
     width: 220px;
   }
 
@@ -1155,15 +1194,20 @@
   }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 900px) {
   .sidebar {
     position: fixed;
     z-index: 20;
     left: -260px;
     top: 0;
     bottom: 0;
-    width: 250px;
+    width: min(250px, 85vw);
+    flex-basis: min(250px, 85vw);
     transition: left .25s;
+  }
+
+  .main-area {
+    width: 100%;
   }
 
   .sidebar.sidebar-open {
@@ -4164,6 +4208,7 @@
 @media (min-width: 1001px) and (max-width: 1400px) {
   .sidebar {
     width: 220px;
+    flex-basis: 220px;
   }
 
   .topbar {
@@ -4177,5 +4222,107 @@
 
   .page-heading h1 {
     font-size: 24px;
+  }
+}
+
+.content > *,
+.content .panel,
+.content [class*="grid"],
+.content [class*="grid"] > * {
+  min-width: 0;
+}
+
+.content :is(input, select, textarea, button) {
+  max-width: 100%;
+}
+
+.content :is(h1, h2, h3, h4, p, span, strong, small, time, dd, dt) {
+  overflow-wrap: anywhere;
+}
+
+.content img,
+.content video,
+.content canvas,
+.content svg {
+  max-width: 100%;
+}
+
+.content pre,
+.content code,
+.content table,
+.content th,
+.content td {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.content table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+@media (max-width: 1100px) {
+  .security-summary-grid,
+  .security-checks-grid,
+  .key-summary-grid,
+  .audit-summary-grid,
+  .backup-summary-grid,
+  .backup-status-grid,
+  .alert-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .master-tracker {
+    margin: -24px -20px -20px;
+  }
+}
+
+@media (max-width: 900px) {
+  .main-area {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .content {
+    padding: 19px 13px;
+  }
+
+  .master-tracker {
+    margin: -19px -13px -19px;
+  }
+}
+
+@media (min-width: 1001px) and (max-width: 1400px) {
+  .master-tracker {
+    margin: -22px -24px -18px;
+  }
+}
+
+@media (max-width: 600px) {
+  .metrics-grid,
+  .right-column,
+  .operations-grid,
+  .settings-grid,
+  .security-summary-grid,
+  .security-checks-grid,
+  .key-summary-grid,
+  .audit-summary-grid,
+  .backup-summary-grid,
+  .backup-status-grid,
+  .alert-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-card dl div,
+  .agent-setup-range-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .master-tracker {
+    margin: -16px -12px -16px;
+  }
+
+  .content {
+    padding: 16px 12px;
   }
 }
