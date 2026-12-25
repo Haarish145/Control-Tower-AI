@@ -130,4 +130,16 @@ test('limits agent writes and demo provisioning to Administrators', async () => 
     model.definitions['ControlTowerService.provisionDemoAgent']['@requires'],
     'Administrator'
   )
+  assert.equal(
+    model.definitions['ControlTowerService.DemoAgentSetups']['@requires'],
+    'Administrator'
+  )
+  assert.equal(
+    model.definitions['ControlTowerService.createDemoAgentLimitSetup']['@requires'],
+    'Administrator'
+  )
+  assert.equal(
+    model.definitions['ControlTowerService.provisionDemoAgentLimitSetup']['@requires'],
+    'Administrator'
+  )
 })

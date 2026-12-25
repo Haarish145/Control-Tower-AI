@@ -282,7 +282,8 @@
 .operation-card h3 { font-size: 13px; }
 
 .agent-setup-grid {
-  grid-template-columns: minmax(0, 440px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 1100px;
 }
 
 .agent-setup-card {
@@ -311,6 +312,60 @@
 
 .agent-setup-card button {
   min-height: 34px;
+}
+
+.agent-setup-form {
+  display: grid;
+  gap: 12px;
+}
+
+.agent-setup-range {
+  display: grid;
+  gap: 7px;
+}
+
+.agent-setup-range h3 {
+  margin: 0;
+  color: #33445b;
+  font-size: 12px;
+}
+
+.agent-setup-range-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.agent-amount-input {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid #dbe2ec;
+  border-radius: 8px;
+  background: #fbfcfe;
+}
+
+.agent-amount-input:focus-within {
+  border-color: #20c997;
+  box-shadow: 0 0 0 3px rgba(32, 201, 151, 0.10);
+}
+
+.agent-amount-input > span {
+  flex-shrink: 0;
+  padding: 0 8px;
+  color: #66758a;
+  font-size: 11px;
+}
+
+.operation-card .agent-amount-input input {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 8px;
+  border: 0;
+  border-left: 1px solid #e5eaf1;
+  border-radius: 0;
+  background: transparent;
 }
 
 .operation-queue {

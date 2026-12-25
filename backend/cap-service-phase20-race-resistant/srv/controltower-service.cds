@@ -148,6 +148,10 @@ service ControlTowerService {
     @requires: 'Administrator'
     entity Permissions as projection on db.AgentPermission;
 
+    @requires: 'Administrator'
+    @readonly
+    entity DemoAgentSetups as projection on db.DemoAgentLimitSetup;
+
     type DemoAgentProvisioningResult : {
         agentID            : UUID;
         agentName          : String(100);
@@ -161,8 +165,39 @@ service ControlTowerService {
         policyCreated      : Boolean;
     };
 
+    type DemoAgentLimitSetupResult : {
+        setupID      : UUID;
+        agentID      : UUID;
+        agentName    : String(100);
+        currency     : String(3);
+        allowFrom    : Decimal(15,2);
+        allowTo      : Decimal(15,2);
+        approvalFrom : Decimal(15,2);
+        approvalTo   : Decimal(15,2);
+        denyFrom     : Decimal(15,2);
+        denyTo       : Decimal(15,2);
+        status       : String(20);
+        alreadyProvisioned : Boolean;
+    };
+
     @requires: 'Administrator'
     action provisionDemoAgent() returns DemoAgentProvisioningResult;
+
+    @requires: 'Administrator'
+    action createDemoAgentLimitSetup(
+        currency     : String(3),
+        allowFrom    : Decimal(15,2),
+        allowTo      : Decimal(15,2),
+        approvalFrom : Decimal(15,2),
+        approvalTo   : Decimal(15,2),
+        denyFrom     : Decimal(15,2),
+        denyTo       : Decimal(15,2)
+    ) returns DemoAgentLimitSetupResult;
+
+    @requires: 'Administrator'
+    action provisionDemoAgentLimitSetup(
+        setupID : UUID
+    ) returns DemoAgentLimitSetupResult;
 
     @requires: ['Administrator', 'Requester']
     entity Requests as projection on db.ActionRequest;

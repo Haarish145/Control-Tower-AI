@@ -53,3 +53,55 @@ test('does not impose an approval threshold when the policy leaves it unset', ()
     'ALLOW',
   )
 })
+
+test('evaluates explicit non-overlapping ranges and denies unmatched amounts', () => {
+  const customPolicy = {
+    ...policy,
+    allowFrom: '0.00',
+    allowTo: '50000.00',
+    approvalFrom: '50000.01',
+    approvalTo: '100000.00',
+    denyFrom: '100000.01',
+    denyTo: null,
+  }
+  const cases = [
+    ['50000.00', 'ALLOW'],
+    ['50000.01', 'APPROVAL_REQUIRED'],
+    ['100000.00', 'APPROVAL_REQUIRED'],
+    ['100000.01', 'DENY'],
+    ['150000.00', 'DENY'],
+  ]
+
+  for (const [amount, expected] of cases) {
+    assert.equal(
+      evaluatePolicyAmount({ ...customPolicy, amount }).decision,
+      expected,
+      `Unexpected custom-range decision for INR ${amount}`,
+    )
+  }
+})
+
+test('denies overlapping or malformed explicit ranges', () => {
+  const overlapping = {
+    ...policy,
+    allowFrom: '0.00',
+    allowTo: '60000.00',
+    approvalFrom: '50000.00',
+    approvalTo: '100000.00',
+    denyFrom: '100000.01',
+    denyTo: null,
+  }
+  assert.equal(
+    evaluatePolicyAmount({ ...overlapping, amount: '55000.00' }).decision,
+    'DENY',
+  )
+
+  assert.equal(
+    evaluatePolicyAmount({
+      ...overlapping,
+      amount: '55000.00',
+      approvalFrom: null,
+    }).decision,
+    'DENY',
+  )
+})

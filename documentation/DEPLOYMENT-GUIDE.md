@@ -41,16 +41,16 @@ current status and only enables the action appropriate to that status.
 Requesters can read the agent catalog but only Administrators can create,
 update, or delete agents or permissions through CAP.
 
-Administrators can open **Agent Setup** and select **Create demo agent** to
-provision the hosted simulator needed for request testing. This creates an
-active `ControlTower Demo Simulator`, an active `PURCHASE` permission for INR
-up to 100,000, and a bounded demo policy that requires approval above INR
-50,000. Provisioning is idempotent and does not replace an applicable policy.
-If a future active INR purchase policy takes precedence, setup stops and asks
-the Administrator to review the policy rather than silently changing it. This
-agent only enables the simulator workflow; it does not connect SAP or configure
-an AI provider. The provision action and agent write operations require the
-Administrator role at the CAP API.
+Administrators can open **Agent Setup** to create a saved demo limit setup for
+INR, USD, or AED, with one inclusive Allow range, one Approval-required range,
+and one Deny range. The Deny range's upper bound may be left blank to cover all
+higher values. Overlapping ranges are rejected; amounts not covered by any
+range are denied. Select a saved setup in **Hosted demo agent** and provision it
+to create an active simulator agent, matching permission, and agent-scoped
+policy. Provisioning is idempotent. These agents only enable the simulator
+workflow; they do not connect SAP or configure an AI provider. Setup creation,
+listing, provisioning, and agent write operations require the Administrator
+role at the CAP API.
 
 For local development, configure a dedicated mock-auth user with the
 `Requester` role in the private `.cdsrc-private.json`; do not add that role to

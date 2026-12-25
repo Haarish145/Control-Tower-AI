@@ -37,6 +37,11 @@ import {
     DemoAgentProvisioningError,
     provisionDemoAgent
 } from './lib/demo-agent-provisioning.js';
+import {
+    createDemoAgentLimitSetup,
+    DemoAgentLimitSetupError,
+    provisionDemoAgentLimitSetup
+} from './lib/demo-agent-limit-setups.js';
 import { evaluatePolicyAmount } from './lib/policy-amount-decision.js';
 const { SELECT, UPDATE, INSERT, DELETE } = cds.ql;
 
@@ -713,14 +718,17 @@ this.on('evaluateRequest', async (req) => {
 
                 if (decision === 'ALLOW') {
                     const today = new Date().toISOString().slice(0, 10);
-                    selectedPolicy = await SELECT.one
-                        .from('controltower_db_ControlPolicy')
+                    const matchingPolicies = await SELECT
+                        .from(DbControlPolicy)
                         .where({
                             actionType: actionRequest.actionType,
                             status: 'ACTIVE',
                             currency: actionRequest.currency
                         })
                         .orderBy({ effectiveFrom: 'desc' });
+                    selectedPolicy = matchingPolicies.find(policy =>
+                        policy.agent_ID === actionRequest.agent_ID
+                    ) ?? matchingPolicies.find(policy => !policy.agent_ID);
 
                     if (!selectedPolicy) {
                         decision = 'DENY';
@@ -747,6 +755,12 @@ this.on('evaluateRequest', async (req) => {
                                 minimumAmount: selectedPolicy.minimumAmount,
                                 maximumAmount: selectedPolicy.maximumAmount,
                                 approvalAboveAmount: selectedPolicy.approvalAboveAmount,
+                                allowFrom: selectedPolicy.allowFrom,
+                                allowTo: selectedPolicy.allowTo,
+                                approvalFrom: selectedPolicy.approvalFrom,
+                                approvalTo: selectedPolicy.approvalTo,
+                                denyFrom: selectedPolicy.denyFrom,
+                                denyTo: selectedPolicy.denyTo,
                                 policyVersion: selectedPolicy.policyVersion,
                                 currency: actionRequest.currency,
                             });
@@ -793,6 +807,7 @@ this.on('evaluateRequest', async (req) => {
         ? JSON.stringify({
             ID: selectedPolicy.ID,
             actionType: selectedPolicy.actionType,
+            agent_ID: selectedPolicy.agent_ID ?? null,
             policyVersion: selectedPolicy.policyVersion,
             status: selectedPolicy.status,
             effectiveFrom: selectedPolicy.effectiveFrom,
@@ -801,6 +816,12 @@ this.on('evaluateRequest', async (req) => {
             minimumAmount: selectedPolicy.minimumAmount,
             maximumAmount: selectedPolicy.maximumAmount,
             approvalAboveAmount: selectedPolicy.approvalAboveAmount,
+            allowFrom: selectedPolicy.allowFrom,
+            allowTo: selectedPolicy.allowTo,
+            approvalFrom: selectedPolicy.approvalFrom,
+            approvalTo: selectedPolicy.approvalTo,
+            denyFrom: selectedPolicy.denyFrom,
+            denyTo: selectedPolicy.denyTo,
             blocked: selectedPolicy.blocked,
             reason: selectedPolicy.reason,
         })
@@ -3292,6 +3313,52 @@ if (authorizationType === 'MANAGER_APPROVED') {
             } catch (error) {
                 if (error instanceof DemoAgentProvisioningError) {
                     return req.reject(409, error.message);
+                }
+                throw error;
+            }
+        });
+
+        this.on('createDemoAgentLimitSetup', async (req) => {
+            if (!userIsAdmin(req.user)) {
+                return req.reject(403, 'Administrator role required');
+            }
+
+            try {
+                return await createDemoAgentLimitSetup({
+                    data: req.data,
+                    insert: (entity, values) =>
+                        cds.db.run(INSERT.into(entity).entries(values)),
+                    actor: req.user.id,
+                    uuid: () => cds.utils.uuid(),
+                });
+            } catch (error) {
+                if (error instanceof DemoAgentLimitSetupError) {
+                    return req.reject(error.status, error.message);
+                }
+                throw error;
+            }
+        });
+
+        this.on('provisionDemoAgentLimitSetup', async (req) => {
+            if (!userIsAdmin(req.user)) {
+                return req.reject(403, 'Administrator role required');
+            }
+
+            try {
+                return await provisionDemoAgentLimitSetup({
+                    setupID: req.data.setupID,
+                    findOne: (entity, where) =>
+                        cds.db.run(SELECT.one.from(entity).where(where)),
+                    insert: (entity, values) =>
+                        cds.db.run(INSERT.into(entity).entries(values)),
+                    update: (entity, where, values) =>
+                        cds.db.run(UPDATE(entity).set(values).where(where)),
+                    actor: req.user.id,
+                    uuid: () => cds.utils.uuid(),
+                });
+            } catch (error) {
+                if (error instanceof DemoAgentLimitSetupError) {
+                    return req.reject(error.status, error.message);
                 }
                 throw error;
             }

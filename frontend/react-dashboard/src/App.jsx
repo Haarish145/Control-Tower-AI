@@ -2592,46 +2592,117 @@ function MasterTrackerPage() {
 }
 
 function DemoAgentSetupPage({ authCredentials }) {
-  const agentCatalog = useEntityQueue(
-    'Agents?$select=ID,agentName,status&$orderby=agentName',
+  const setupCatalog = useEntityQueue(
+    'DemoAgentSetups?$select=ID,currency,allowFrom,allowTo,approvalFrom,approvalTo,denyFrom,denyTo,status,agent_ID,createdAt&$orderby=createdAt desc',
     true,
     authCredentials,
     30000
   )
+  const [currency, setCurrency] = useState('INR')
+  const [ranges, setRanges] = useState({
+    allowFrom: '0',
+    allowTo: '50000',
+    approvalFrom: '50000.01',
+    approvalTo: '100000',
+    denyFrom: '100000.01',
+    denyTo: '',
+  })
+  const [selectedSetupID, setSelectedSetupID] = useState(null)
+  const [creating, setCreating] = useState(false)
   const [provisioning, setProvisioning] = useState(false)
-  const [error, setError] = useState('')
+  const [formError, setFormError] = useState('')
+  const [agentError, setAgentError] = useState('')
+  const [message, setMessage] = useState('')
   const [result, setResult] = useState(null)
-  const demoAgent = agentCatalog.items.find(
-    agent => agent.agentName === 'ControlTower Demo Simulator'
+  const currencySymbols = { INR: '₹', USD: '$', AED: 'AED' }
+  const selectedSetup = setupCatalog.items.find(
+    setup => setup.ID === (selectedSetupID ?? setupCatalog.items[0]?.ID)
   )
 
-  const provision = async () => {
-    setProvisioning(true)
-    setError('')
+  const formatAmount = (value, selectedCurrency) => {
+    const symbol = currencySymbols[selectedCurrency] || selectedCurrency
+    return `${symbol} ${Number(value).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`
+  }
+  const formatRange = (from, to, selectedCurrency) =>
+    `${formatAmount(from, selectedCurrency)} to ${
+      to == null ? 'above' : formatAmount(to, selectedCurrency)
+    }`
+
+  const createSetup = async (event) => {
+    event.preventDefault()
+    setCreating(true)
+    setFormError('')
     setResult(null)
+    setMessage('')
     try {
-      const response = await fetch('/odata/v4/control-tower/provisionDemoAgent', {
+      const response = await fetch('/odata/v4/control-tower/createDemoAgentLimitSetup', {
         method: 'POST',
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
           ...await getRequestAuthHeaders(authCredentials),
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify({
+          currency,
+          allowFrom: Number(ranges.allowFrom),
+          allowTo: Number(ranges.allowTo),
+          approvalFrom: Number(ranges.approvalFrom),
+          approvalTo: Number(ranges.approvalTo),
+          denyFrom: Number(ranges.denyFrom),
+          denyTo: ranges.denyTo.trim() ? Number(ranges.denyTo) : null,
+        }),
       })
       const envelope = await response.json()
       if (!response.ok) {
-        throw new Error(envelope.error?.message || `Agent setup failed with HTTP ${response.status}`)
+        throw new Error(envelope.error?.message || `Limit setup failed with HTTP ${response.status}`)
       }
 
       const value = envelope.value ?? envelope
-      if (!value.agentID || value.status !== 'ACTIVE') {
-        throw new Error('Agent setup returned an incomplete result')
+      if (!value.setupID || value.status !== 'DRAFT') {
+        throw new Error('Limit setup returned an incomplete result')
+      }
+      setSelectedSetupID(value.setupID)
+      setMessage('Demo limits saved. Select this setup in Hosted demo agent and provision it when ready.')
+      setupCatalog.refresh()
+    } catch (createError) {
+      setFormError(createError.message || 'Unable to save the demo limits')
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  const provision = async () => {
+    if (!selectedSetup) return
+    setProvisioning(true)
+    setAgentError('')
+    setResult(null)
+    setMessage('')
+    try {
+      const response = await fetch('/odata/v4/control-tower/provisionDemoAgentLimitSetup', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...await getRequestAuthHeaders(authCredentials),
+        },
+        body: JSON.stringify({ setupID: selectedSetup.ID }),
+      })
+      const envelope = await response.json()
+      if (!response.ok) {
+        throw new Error(envelope.error?.message || `Agent provisioning failed with HTTP ${response.status}`)
+      }
+
+      const value = envelope.value ?? envelope
+      if (!value.agentID || value.status !== 'PROVISIONED') {
+        throw new Error('Agent provisioning returned an incomplete result')
       }
       setResult(value)
-      agentCatalog.refresh()
+      setupCatalog.refresh()
     } catch (provisionError) {
-      setError(provisionError.message || 'Unable to provision the demo agent')
+      setAgentError(provisionError.message || 'Unable to provision the selected demo agent')
     } finally {
       setProvisioning(false)
     }
@@ -2640,38 +2711,135 @@ function DemoAgentSetupPage({ authCredentials }) {
   return (
     <div className="operations-grid agent-setup-grid">
       <section className="operation-card agent-setup-card">
+        <h2>Create demo limits</h2>
+        <p>
+          Set one inclusive range for each decision. Ranges cannot overlap;
+          amounts outside every range are denied. The final deny range can be
+          open-ended.
+        </p>
+        <form className="agent-setup-form" onSubmit={createSetup}>
+          <label>
+            Currency
+            <select value={currency} onChange={event => setCurrency(event.target.value)}>
+              <option value="INR">INR · ₹</option>
+              <option value="USD">USD · $</option>
+              <option value="AED">AED</option>
+            </select>
+          </label>
+          {[
+            { name: 'Allowed', from: 'allowFrom', to: 'allowTo', requiredTo: true },
+            { name: 'Approval required', from: 'approvalFrom', to: 'approvalTo', requiredTo: true },
+            { name: 'Denied', from: 'denyFrom', to: 'denyTo', requiredTo: false },
+          ].map(range => (
+            <div className="agent-setup-range" key={range.name}>
+              <h3>{range.name}</h3>
+              <div className="agent-setup-range-fields">
+                <label>
+                  From
+                  <span className="agent-amount-input">
+                    <span>{currencySymbols[currency]}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      value={ranges[range.from]}
+                      onChange={event => setRanges(values => ({
+                        ...values,
+                        [range.from]: event.target.value,
+                      }))}
+                    />
+                  </span>
+                </label>
+                <label>
+                  Through {range.requiredTo ? '' : '(optional)'}
+                  <span className="agent-amount-input">
+                    <span>{currencySymbols[currency]}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required={range.requiredTo}
+                      placeholder={range.requiredTo ? '' : 'No upper limit'}
+                      value={ranges[range.to]}
+                      onChange={event => setRanges(values => ({
+                        ...values,
+                        [range.to]: event.target.value,
+                      }))}
+                    />
+                  </span>
+                </label>
+              </div>
+            </div>
+          ))}
+          {formError && <span className="operation-error" role="alert">{formError}</span>}
+          {message && <p className="operation-success" role="status">{message}</p>}
+          <button type="submit" disabled={creating}>
+            {creating ? 'Saving limits...' : 'Create limit setup'}
+          </button>
+        </form>
+      </section>
+
+      <section className="operation-card agent-setup-card">
         <h2>Hosted demo agent</h2>
         <p>
-          Provision a bounded simulator agent, its INR purchase permission, and
-          the matching demo policy. This does not connect to SAP or configure an
-          AI provider.
+          Select a saved setup, then provision its simulator agent, permission,
+          and policy. This is a simulator; it does not connect to SAP or an AI
+          provider.
         </p>
-        {agentCatalog.loading && <p>Checking the agent registry...</p>}
-        {agentCatalog.error && (
+        {setupCatalog.loading && <p>Loading saved demo limits...</p>}
+        {setupCatalog.error && (
           <span className="operation-error" role="alert">
-            Could not load the agent registry: {agentCatalog.error}
+            Could not load saved demo limits: {setupCatalog.error}
           </span>
         )}
-        {demoAgent && (
+        <label>
+          Saved demo limits
+          <select
+            value={selectedSetupID ?? setupCatalog.items[0]?.ID ?? ''}
+            onChange={event => {
+              setSelectedSetupID(event.target.value)
+              setResult(null)
+              setAgentError('')
+            }}
+            disabled={setupCatalog.loading || setupCatalog.items.length === 0}
+          >
+            <option value="">Select a limit setup</option>
+            {setupCatalog.items.map(setup => (
+              <option value={setup.ID} key={setup.ID}>
+                {setup.currency} · {setup.status} · allow to {formatAmount(setup.allowTo, setup.currency)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {selectedSetup && (
           <div className="operation-queue-item">
-            <strong>{demoAgent.agentName}</strong>
-            <span>{demoAgent.status || 'Status unavailable'} · {demoAgent.ID}</span>
+            <strong>{selectedSetup.currency} demo limits · {selectedSetup.status}</strong>
+            <span>Allow: {formatRange(selectedSetup.allowFrom, selectedSetup.allowTo, selectedSetup.currency)}</span>
+            <span>Approval: {formatRange(selectedSetup.approvalFrom, selectedSetup.approvalTo, selectedSetup.currency)}</span>
+            <span>Deny: {formatRange(selectedSetup.denyFrom, selectedSetup.denyTo, selectedSetup.currency)}</span>
+            {selectedSetup.agent_ID && <span>Agent ID: {selectedSetup.agent_ID}</span>}
           </div>
         )}
-        <div className="operation-result">
-          <strong>Demo limits</strong>
-          <p>INR PURCHASE · up to INR 100,000 · approval required above INR 50,000</p>
-        </div>
-        {error && <span className="operation-error" role="alert">{error}</span>}
+        {agentError && <span className="operation-error" role="alert">{agentError}</span>}
         {result && (
           <p className="operation-success" role="status">
-            {result.alreadyProvisioned ? 'Demo agent is already provisioned.' : 'Demo agent provisioned.'}
-            {' '}Policy {result.policyVersion} · maximum {result.currency} {result.maximumAmount}
-            {' '}· approval above {result.currency} {result.approvalAboveAmount}.
+            {result.alreadyProvisioned ? 'Demo agent is active and verified.' : 'Demo agent provisioned.'}
+            {' '}{result.agentName} · {result.currency} policy.
           </p>
         )}
-        <button type="button" onClick={provision} disabled={provisioning}>
-          {provisioning ? 'Provisioning...' : demoAgent ? 'Provision / verify demo setup' : 'Create demo agent'}
+        <button
+          type="button"
+          onClick={provision}
+          disabled={provisioning || !selectedSetup || selectedSetup.status === 'PROVISIONING'}
+        >
+          {provisioning
+            ? 'Provisioning...'
+            : selectedSetup?.status === 'PROVISIONING'
+              ? 'Provisioning in progress...'
+            : selectedSetup?.status === 'PROVISIONED'
+              ? 'Verify selected setup'
+              : 'Provision selected setup'}
         </button>
       </section>
     </div>

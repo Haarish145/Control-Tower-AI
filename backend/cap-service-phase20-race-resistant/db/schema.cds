@@ -117,6 +117,7 @@ entity AgentSuspension : cuid, managed {
 
 // Versioned organizational transaction policies
 entity ControlPolicy : cuid, managed {
+    agent               : Association to AgentRegistry;
     actionType          : String(60);
     policyVersion       : String(20);
     status              : String(20);
@@ -126,8 +127,26 @@ entity ControlPolicy : cuid, managed {
     minimumAmount       : Decimal(15,2);
     maximumAmount       : Decimal(15,2);
     approvalAboveAmount : Decimal(15,2);
+    allowFrom           : Decimal(15,2);
+    allowTo             : Decimal(15,2);
+    approvalFrom        : Decimal(15,2);
+    approvalTo          : Decimal(15,2);
+    denyFrom            : Decimal(15,2);
+    denyTo              : Decimal(15,2);
     blocked             : Boolean default false;
     reason              : LargeString;
+}
+
+entity DemoAgentLimitSetup : cuid, managed {
+    currency     : String(3);
+    allowFrom    : Decimal(15,2);
+    allowTo      : Decimal(15,2);
+    approvalFrom : Decimal(15,2);
+    approvalTo   : Decimal(15,2);
+    denyFrom     : Decimal(15,2);
+    denyTo       : Decimal(15,2);
+    status       : String(20);
+    agent        : Association to AgentRegistry;
 }
 
 entity PolicyEvaluation : cuid, managed {

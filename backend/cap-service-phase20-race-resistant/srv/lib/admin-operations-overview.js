@@ -107,6 +107,7 @@ export function createAdminOperationsOverview({
           policySnapshot: evaluation.policySnapshot || '',
           currentPolicy: policyByID.has(evaluation.policy_ID)
             ? {
+              agentID: policyByID.get(evaluation.policy_ID).agent_ID ?? null,
                 actionType: policyByID.get(evaluation.policy_ID).actionType,
                 policyVersion: policyByID.get(evaluation.policy_ID).policyVersion,
                 status: policyByID.get(evaluation.policy_ID).status,
@@ -116,6 +117,12 @@ export function createAdminOperationsOverview({
                 minimumAmount: policyByID.get(evaluation.policy_ID).minimumAmount,
                 maximumAmount: policyByID.get(evaluation.policy_ID).maximumAmount,
                 approvalAboveAmount: policyByID.get(evaluation.policy_ID).approvalAboveAmount,
+                allowFrom: policyByID.get(evaluation.policy_ID).allowFrom,
+                allowTo: policyByID.get(evaluation.policy_ID).allowTo,
+                approvalFrom: policyByID.get(evaluation.policy_ID).approvalFrom,
+                approvalTo: policyByID.get(evaluation.policy_ID).approvalTo,
+                denyFrom: policyByID.get(evaluation.policy_ID).denyFrom,
+                denyTo: policyByID.get(evaluation.policy_ID).denyTo,
                 blocked: policyByID.get(evaluation.policy_ID).blocked,
                 reason: policyByID.get(evaluation.policy_ID).reason,
               }
