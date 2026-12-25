@@ -20,6 +20,7 @@ import {
   createVerifiedBackups,
   getBackupConfigurationStatus,
   getBackupStatus,
+  previewEncryptedBackupArchive,
   recoverEncryptedBackupArchive,
   requestUsbArchiveCopy,
   verifyEncryptedBackupArchive,
@@ -158,6 +159,7 @@ test('creates a consistent encrypted PostgreSQL JSONL export and verifies its ar
   )
   const tableEntry = manifest.entries.find(entry => entry.name === exportManifest.tables[0].entry)
   const tableLines = Buffer.from(tableEntry.data, 'base64').toString('utf8').trim().split('\n')
+  const preview = previewEncryptedBackupArchive(archive, BACKUP_PASSWORD)
 
   assert.match(result.filename, /^controltower-backup-20260102T030405Z-[0-9]+\.ctbak$/)
   assert.equal(result.sizeBytes, archive.length)
@@ -166,6 +168,11 @@ test('creates a consistent encrypted PostgreSQL JSONL export and verifies its ar
     { schema: 'public', table: 'requests', entry: 'postgres/table-000001.jsonl', rowCount: 1 },
   ])
   assert.equal(tableLines[0], '{"id":7,"amount":12345678901234567890}')
+  assert.equal(preview.entries.find(entry => entry.name === exportManifest.tables[0].entry).kind, 'TEXT')
+  assert.match(
+    preview.entries.find(entry => entry.name === exportManifest.tables[0].entry).preview,
+    /12345678901234567890/
+  )
   assert.ok(statements.some(statement => statement.sql === 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'))
   assert.ok(statements.some(statement => statement.sql === 'ROLLBACK'))
   assert.equal(released, true)
@@ -231,12 +238,17 @@ test('creates encrypted, integrity-verified local and USB archives from operatio
     const localArchive = readFileSync(localPath)
     const usbArchive = readFileSync(usbPath)
     const manifest = verifyEncryptedBackupArchive(localArchive, BACKUP_PASSWORD)
+    const preview = previewEncryptedBackupArchive(localArchive, BACKUP_PASSWORD)
     const entryNames = manifest.entries.map(entry => entry.name)
 
     assert.equal(result.overallStatus, 'HEALTHY')
     assert.equal(result.localArchive, result.usbArchive)
     assert.equal(localArchive.equals(usbArchive), true)
     assert.ok(entryNames.includes('application.sqlite'))
+    assert.equal(
+      preview.entries.find(entry => entry.name === 'application.sqlite').kind,
+      'SQLITE'
+    )
     assert.ok(entryNames.includes('signing-key-registry.sqlite'))
     assert.ok(entryNames.includes('execution-ledger.sqlite'))
     assert.ok(entryNames.includes('security-monitor/security-report-1.json'))

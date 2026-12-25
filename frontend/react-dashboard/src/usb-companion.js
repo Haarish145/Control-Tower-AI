@@ -1,6 +1,7 @@
 export const USB_COMPANION_URL = 'http://127.0.0.1:4317/v1/usb/status'
 export const USB_COMPANION_BACKUP_STATUS_URL = 'http://127.0.0.1:4317/v1/backups/status'
 export const USB_COMPANION_BACKUP_URL = 'http://127.0.0.1:4317/v1/backups'
+export const USB_COMPANION_BACKUP_INSPECT_URL = 'http://127.0.0.1:4317/v1/backups/inspect'
 
 const unavailableStatus = detail => ({
   status: 'UNAVAILABLE',
@@ -192,4 +193,88 @@ export async function sendHostedBackupToCompanion({
     throw new Error('Local backup companion returned an invalid copy report.')
   }
   return payload
+}
+
+export async function inspectEncryptedBackupWithCompanion({
+  file,
+  password,
+  fetchImpl = globalThis.fetch,
+  url = USB_COMPANION_BACKUP_INSPECT_URL,
+}) {
+  if (
+    !file ||
+    typeof file.name !== 'string' ||
+    !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(file.name) ||
+    !Number.isSafeInteger(file.size) ||
+    file.size < 1 ||
+    file.size > 50 * 1024 * 1024
+  ) {
+    throw new Error('Choose a valid .ctbak file no larger than 50 MB.')
+  }
+  if (typeof password !== 'string' || password.trim().length < 16) {
+    throw new Error('Enter the backup password (at least 16 characters).')
+  }
+  const encodedPassword = encodeURIComponent(password)
+  if (encodedPassword.length > 4096) {
+    throw new Error('Backup password is too long to preview safely.')
+  }
+
+  const response = await fetchImpl(url, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/octet-stream',
+      'X-ControlTower-Filename': file.name,
+      'X-ControlTower-Backup-Password': encodedPassword,
+    },
+    body: file,
+    cache: 'no-store',
+    mode: 'cors',
+  })
+  let payload
+  try {
+    payload = await response.json()
+  } catch {
+    throw new Error('Local backup companion returned an invalid preview response.')
+  }
+  if (!response.ok) {
+    throw new Error(payload?.detail || `Backup preview failed with HTTP ${response.status}.`)
+  }
+  if (
+    !payload ||
+    payload.filename !== file.name ||
+    !Array.isArray(payload.entries) ||
+    payload.entries.length > 2000
+  ) {
+    throw new Error('Local backup companion returned an invalid backup preview.')
+  }
+
+  const entries = []
+  for (const entry of payload.entries) {
+    const pathParts = typeof entry?.name === 'string' ? entry.name.split('/') : []
+    if (
+      pathParts.length === 0 ||
+      pathParts.some(part => !/^[A-Za-z0-9._-]+$/.test(part) || part === '.' || part === '..') ||
+      !Number.isSafeInteger(entry.sizeBytes) ||
+      entry.sizeBytes < 0 ||
+      !['TEXT', 'SQLITE', 'BINARY'].includes(entry.kind) ||
+      typeof entry.preview !== 'string' ||
+      typeof entry.previewTruncated !== 'boolean'
+    ) {
+      throw new Error('Local backup companion returned invalid entry metadata.')
+    }
+    entries.push({
+      name: entry.name,
+      sizeBytes: entry.sizeBytes,
+      kind: entry.kind,
+      preview: entry.preview,
+      previewTruncated: entry.previewTruncated,
+    })
+  }
+
+  return {
+    filename: payload.filename,
+    generatedAt: typeof payload.generatedAt === 'string' ? payload.generatedAt : null,
+    entries,
+  }
 }

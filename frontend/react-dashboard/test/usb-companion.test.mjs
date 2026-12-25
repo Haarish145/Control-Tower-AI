@@ -4,6 +4,7 @@ import {
   canCreateHostedBackup,
   getUsbCompanionBackupStatus,
   getUsbCompanionStatus,
+  inspectEncryptedBackupWithCompanion,
   sendHostedBackupToCompanion,
 } from '../src/usb-companion.js'
 
@@ -191,4 +192,44 @@ test('allows an encrypted local-only transfer when no USB drive is selected', as
 
   assert.equal(result.usbArchive.status, 'SKIPPED')
   assert.equal(Object.hasOwn(requestHeaders, 'X-ControlTower-USB-Drive'), false)
+})
+
+test('previews an encrypted archive only through the local companion', async () => {
+  const file = {
+    name: 'controltower-backup-20261225T120000Z.ctbak',
+    size: 12,
+    content: 'encrypted-data',
+  }
+  const password = 'Pässword!Backup-2026'
+  let request
+  const result = await inspectEncryptedBackupWithCompanion({
+    file,
+    password,
+    url: 'http://127.0.0.1:4317/v1/backups/inspect',
+    fetchImpl: async (url, options) => {
+      request = { url, ...options }
+      return response({
+        filename: file.name,
+        generatedAt: '2026-12-25T12:00:00.000Z',
+        entries: [
+          {
+            name: 'postgres/table-000001.jsonl',
+            sizeBytes: 32,
+            kind: 'TEXT',
+            preview: '{"id":1}\n',
+            previewTruncated: false,
+          },
+        ],
+      })
+    },
+  })
+
+  assert.equal(result.entries[0].name, 'postgres/table-000001.jsonl')
+  assert.equal(request.body, file)
+  assert.equal(request.url, 'http://127.0.0.1:4317/v1/backups/inspect')
+  assert.equal(
+    request.headers['X-ControlTower-Backup-Password'],
+    encodeURIComponent(password)
+  )
+  assert.equal(request.headers.Authorization, undefined)
 })

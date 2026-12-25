@@ -337,6 +337,13 @@ Downloads and USB verification, including partial failure. The installed task
 runs as the current Windows user; allow the browser's local network prompt if
 shown. Keep the companion running for the entire transfer.
 
+Administrators can use **View an encrypted backup** on the Backup & Recovery
+page to select a `.ctbak` file and enter its password. The browser sends the
+archive and password only to the loopback companion; it verifies/decrypts the
+archive locally and returns bounded text previews. Preview is limited to 50 MB
+archives and does not expose complete binary/SQLite contents. Use
+`npm run backup:recover` to extract all entries.
+
 Before calling the hosted demo verified, run the backend and frontend tests,
 deploy the services, then exercise login, each role boundary, policy and
 approval flows, simulator replay rejection, audit-chain verification, and

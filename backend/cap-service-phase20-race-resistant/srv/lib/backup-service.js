@@ -34,6 +34,10 @@ const MAX_BACKUP_ARCHIVE_BYTES = 400 * 1024 * 1024;
 const MAX_HOSTED_EXPORT_SOURCE_BYTES = 25 * 1024 * 1024;
 const MAX_HOSTED_EXPORT_ARCHIVE_BYTES = 50 * 1024 * 1024;
 const MAX_HOSTED_EXPORT_ROWS = 1_000_000;
+const MAX_BACKUP_PREVIEW_UNCOMPRESSED_BYTES = 60 * 1024 * 1024;
+const MAX_BACKUP_PREVIEW_BYTES = 512 * 1024;
+const MAX_BACKUP_PREVIEW_ENTRY_BYTES = 8192;
+const MAX_BACKUP_PREVIEW_ENTRIES = 2000;
 const ARCHIVE_MAGIC = Buffer.from('CTBK2');
 const ARCHIVE_SALT_BYTES = 16;
 const ARCHIVE_NONCE_BYTES = 12;
@@ -217,7 +221,18 @@ function encryptEntries(entries, password, createdAt) {
   }
 }
 
-export function verifyEncryptedBackupArchive(archive, password) {
+export function verifyEncryptedBackupArchive(
+  archive,
+  password,
+  { maxUncompressedBytes = 375 * 1024 * 1024 } = {}
+) {
+  if (
+    !Number.isSafeInteger(maxUncompressedBytes) ||
+    maxUncompressedBytes < 1 ||
+    maxUncompressedBytes > 375 * 1024 * 1024
+  ) {
+    throw new RangeError('Encrypted backup verification size limit is invalid.');
+  }
   const headerLength =
     ARCHIVE_MAGIC.length + ARCHIVE_SALT_BYTES + ARCHIVE_NONCE_BYTES + ARCHIVE_TAG_BYTES;
   if (
@@ -252,9 +267,15 @@ export function verifyEncryptedBackupArchive(archive, password) {
       decipher.final(),
     ]);
     manifest = JSON.parse(
-      gunzipSync(compressed, { maxOutputLength: 375 * 1024 * 1024 }).toString('utf8')
+      gunzipSync(compressed, { maxOutputLength: maxUncompressedBytes }).toString('utf8')
     );
-  } catch {
+  } catch (error) {
+    if (error.code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new BackupServiceError(
+        413,
+        'Backup contents exceed the safe preview size. Use the recovery command to extract the archive.'
+      );
+    }
     throw new Error('Backup password is incorrect or the archive is damaged.');
   } finally {
     key.fill(0);
@@ -281,6 +302,70 @@ export function verifyEncryptedBackupArchive(archive, password) {
     }
   }
   return manifest;
+}
+
+export function previewEncryptedBackupArchive(archive, password) {
+  const manifest = verifyEncryptedBackupArchive(archive, password, {
+    maxUncompressedBytes: MAX_BACKUP_PREVIEW_UNCOMPRESSED_BYTES,
+  });
+  if (manifest.entries.length > MAX_BACKUP_PREVIEW_ENTRIES) {
+    throw new BackupServiceError(
+      413,
+      `Backup contains more than ${MAX_BACKUP_PREVIEW_ENTRIES} files; use the recovery command to extract it.`
+    );
+  }
+
+  let previewBytesRemaining = MAX_BACKUP_PREVIEW_BYTES;
+  const entries = manifest.entries.map(entry => {
+    if (entry.name.length > 512) {
+      throw new BackupServiceError(413, 'Backup entry names exceed the safe preview limit.')
+    }
+    const contents = Buffer.from(entry.data, 'base64');
+    const sqliteHeader = Buffer.from('SQLite format 3\u0000', 'binary');
+    if (contents.subarray(0, sqliteHeader.length).equals(sqliteHeader)) {
+      return {
+        name: entry.name,
+        sizeBytes: entry.size,
+        kind: 'SQLITE',
+        preview: '',
+        previewTruncated: false,
+      };
+    }
+
+    if (!/\.(?:csv|json|jsonl|log|md|txt)$/i.test(entry.name)) {
+      return {
+        name: entry.name,
+        sizeBytes: entry.size,
+        kind: 'BINARY',
+        preview: '',
+        previewTruncated: false,
+      };
+    }
+
+    const previewLength = Math.min(
+      contents.length,
+      MAX_BACKUP_PREVIEW_ENTRY_BYTES,
+      previewBytesRemaining
+    );
+    let preview = contents.subarray(0, previewLength).toString('utf8');
+    if (previewLength < contents.length && /\.jsonl$/i.test(entry.name)) {
+      const lastNewline = preview.lastIndexOf('\n');
+      if (lastNewline >= 0) preview = preview.slice(0, lastNewline + 1);
+    }
+    previewBytesRemaining -= Buffer.byteLength(preview, 'utf8');
+    return {
+      name: entry.name,
+      sizeBytes: entry.size,
+      kind: 'TEXT',
+      preview,
+      previewTruncated: Buffer.byteLength(preview, 'utf8') < contents.length,
+    };
+  });
+
+  return {
+    generatedAt: manifest.createdAt,
+    entries,
+  };
 }
 
 export async function createHostedBackupExport({

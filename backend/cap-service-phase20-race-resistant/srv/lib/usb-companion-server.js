@@ -15,13 +15,16 @@ import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { previewEncryptedBackupArchive } from './backup-service.js'
 import { getUsbDeviceStatus } from './usb-device-monitor.js'
 
 const STATUS_PATH = '/v1/usb/status'
 const BACKUP_STATUS_PATH = '/v1/backups/status'
 const BACKUP_PATH = '/v1/backups'
+const BACKUP_INSPECT_PATH = '/v1/backups/inspect'
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost'])
 const MAX_ARCHIVE_BYTES = 400 * 1024 * 1024
+const MAX_PREVIEW_ARCHIVE_BYTES = 50 * 1024 * 1024
 const STATUS_FILENAME = '.controltower-backup-status.json'
 const DOWNLOADS_QUERY = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -320,15 +323,18 @@ function readLastBackupStatus(downloadsDirectory) {
   return { available: true, ...report }
 }
 
-function readRequestBody(request) {
+function readRequestBody(request, maxBytes = MAX_ARCHIVE_BYTES) {
   const length = Number(request.headers['content-length'])
   if (!Number.isSafeInteger(length) || length < 1) {
     request.resume()
     throw new UsbCompanionRequestError(400, 'A non-empty Content-Length is required.')
   }
-  if (length > MAX_ARCHIVE_BYTES) {
+  if (length > maxBytes) {
     request.resume()
-    throw new UsbCompanionRequestError(413, 'Hosted archive exceeds the 400 MB companion limit.')
+    throw new UsbCompanionRequestError(
+      413,
+      `Backup archive exceeds the ${maxBytes / (1024 * 1024)} MB companion limit.`
+    )
   }
 
   return new Promise((resolve, reject) => {
@@ -336,10 +342,15 @@ function readRequestBody(request) {
     let total = 0
     request.on('data', chunk => {
       total += chunk.length
-      if (total > MAX_ARCHIVE_BYTES) {
+      if (total > maxBytes) {
         chunks.length = 0
         request.resume()
-        reject(new UsbCompanionRequestError(413, 'Hosted archive exceeds the 400 MB companion limit.'))
+        reject(
+          new UsbCompanionRequestError(
+            413,
+            `Backup archive exceeds the ${maxBytes / (1024 * 1024)} MB companion limit.`
+          )
+        )
         return
       }
       chunks.push(chunk)
@@ -363,6 +374,7 @@ export function createUsbCompanionServer({
   readStatus = () => getUsbDeviceStatus({ platform: 'win32' }),
   readBackupStatus = async () => readLastBackupStatus(await getWindowsDownloadsDirectory()),
   saveBackup = options => writeVerifiedBackupCopies({ ...options, readStatus }),
+  inspectBackup = previewEncryptedBackupArchive,
 } = {}) {
   if (!(allowedOrigins instanceof Set) || allowedOrigins.size === 0) {
     throw new TypeError('USB companion requires an explicit dashboard origin allowlist.')
@@ -401,6 +413,7 @@ export function createUsbCompanionServer({
       [STATUS_PATH]: ['GET', 'OPTIONS'],
       [BACKUP_STATUS_PATH]: ['GET', 'OPTIONS'],
       [BACKUP_PATH]: ['POST', 'OPTIONS'],
+      [BACKUP_INSPECT_PATH]: ['POST', 'OPTIONS'],
     }[pathname]
     if (!routeMethods) {
       return jsonResponse(response, 404, { detail: 'Not found.' })
@@ -410,7 +423,7 @@ export function createUsbCompanionServer({
     response.setHeader('Access-Control-Allow-Methods', routeMethods.join(', '))
     response.setHeader(
       'Access-Control-Allow-Headers',
-      'Accept, Content-Type, X-ControlTower-Filename, X-ControlTower-SHA256, X-ControlTower-USB-Drive'
+      'Accept, Content-Type, X-ControlTower-Filename, X-ControlTower-SHA256, X-ControlTower-USB-Drive, X-ControlTower-Backup-Password'
     )
     response.setHeader('Access-Control-Max-Age', '60')
     response.setHeader('Vary', 'Origin')
@@ -429,6 +442,47 @@ export function createUsbCompanionServer({
     if (request.method !== routeMethods[0]) {
       response.setHeader('Allow', routeMethods.join(', '))
       return jsonResponse(response, 405, { detail: 'Method is not allowed for this route.' })
+    }
+
+    if (pathname === BACKUP_INSPECT_PATH) {
+      try {
+        if (request.headers['content-type'] !== 'application/octet-stream') {
+          throw new UsbCompanionRequestError(415, 'Backup inspection must use application/octet-stream.')
+        }
+        const filename = request.headers['x-controltower-filename']
+        const encodedPassword = request.headers['x-controltower-backup-password']
+        if (
+          typeof filename !== 'string' ||
+          !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(filename) ||
+          typeof encodedPassword !== 'string' ||
+          encodedPassword.length > 4096
+        ) {
+          throw new UsbCompanionRequestError(400, 'Backup inspection metadata is invalid.')
+        }
+        let password
+        try {
+          password = decodeURIComponent(encodedPassword)
+        } catch {
+          throw new UsbCompanionRequestError(400, 'Backup password encoding is invalid.')
+        }
+        if (password.trim().length < 16) {
+          throw new UsbCompanionRequestError(400, 'Backup password must contain at least 16 characters.')
+        }
+
+        const archive = await readRequestBody(request, MAX_PREVIEW_ARCHIVE_BYTES)
+        const preview = await inspectBackup(archive, password)
+        return jsonResponse(response, 200, { filename, ...preview })
+      } catch (error) {
+        const statusCode =
+          error instanceof UsbCompanionRequestError
+            ? error.status
+            : Number.isInteger(error.status) && [400, 413].includes(error.status)
+              ? error.status
+              : 400
+        return jsonResponse(response, statusCode, {
+          detail: error.message || 'Backup archive could not be inspected.',
+        })
+      }
     }
 
     if (pathname === BACKUP_PATH) {

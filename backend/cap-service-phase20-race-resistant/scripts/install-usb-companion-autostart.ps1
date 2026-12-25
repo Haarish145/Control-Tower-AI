@@ -68,9 +68,20 @@ try {
     -TimeoutSec 3 `
     -UseBasicParsing `
     -ErrorAction Stop
+  $inspectRoute = Invoke-WebRequest `
+    -Uri 'http://127.0.0.1:4317/v1/backups/inspect' `
+    -Method Options `
+    -Headers @{
+      Origin = $origin
+      'Access-Control-Request-Method' = 'POST'
+    } `
+    -TimeoutSec 3 `
+    -UseBasicParsing `
+    -ErrorAction Stop
   $companionIsRunning =
     $status.detectionSource -eq 'LOCAL_COMPANION' -and
-    $backupRoute.StatusCode -eq 204
+    $backupRoute.StatusCode -eq 204 -and
+    $inspectRoute.StatusCode -eq 204
 } catch {
   $companionIsRunning = $false
 }

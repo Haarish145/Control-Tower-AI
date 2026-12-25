@@ -332,3 +332,74 @@ test('accepts hosted archive transfer only from the allowed origin and validates
     assert.equal((await statusResponse.json()).overallStatus, 'NOT_RUN')
   })
 })
+
+test('decrypts preview requests locally without exposing the password in the response', async () => {
+  const archive = Buffer.from('encrypted archive fixture')
+  const filename = 'controltower-backup-20260102T030405Z.ctbak'
+  const password = 'LocalOnly!Backup-Password-2026'
+  let inspectCalls = 0
+  const server = createUsbCompanionServer({
+    allowedOrigins: new Set([dashboardOrigin]),
+    inspectBackup: (receivedArchive, receivedPassword) => {
+      inspectCalls += 1
+      assert.deepEqual(receivedArchive, archive)
+      assert.equal(receivedPassword, password)
+      return {
+        generatedAt: '2026-01-02T03:04:05.000Z',
+        entries: [
+          {
+            name: 'postgres/table-000001.jsonl',
+            sizeBytes: 32,
+            kind: 'TEXT',
+            preview: '{"id":1}\n',
+            previewTruncated: false,
+          },
+        ],
+      }
+    },
+  })
+
+  await withServer(server, async url => {
+    const preflight = await fetch(`${url}/v1/backups/inspect`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: dashboardOrigin,
+        'Access-Control-Request-Method': 'POST',
+      },
+    })
+    assert.equal(preflight.status, 204)
+    assert.match(
+      preflight.headers.get('access-control-allow-headers'),
+      /X-ControlTower-Backup-Password/
+    )
+
+    const response = await fetch(`${url}/v1/backups/inspect`, {
+      method: 'POST',
+      headers: {
+        Origin: dashboardOrigin,
+        'Content-Type': 'application/octet-stream',
+        'X-ControlTower-Filename': filename,
+        'X-ControlTower-Backup-Password': encodeURIComponent(password),
+      },
+      body: archive,
+    })
+    const payload = await response.json()
+    assert.equal(response.status, 200)
+    assert.equal(payload.filename, filename)
+    assert.equal(payload.entries[0].preview, '{"id":1}\n')
+    assert.equal(JSON.stringify(payload).includes(password), false)
+
+    const invalidPassword = await fetch(`${url}/v1/backups/inspect`, {
+      method: 'POST',
+      headers: {
+        Origin: dashboardOrigin,
+        'Content-Type': 'application/octet-stream',
+        'X-ControlTower-Filename': filename,
+        'X-ControlTower-Backup-Password': 'short',
+      },
+      body: archive,
+    })
+    assert.equal(invalidPassword.status, 400)
+    assert.equal(inspectCalls, 1)
+  })
+})

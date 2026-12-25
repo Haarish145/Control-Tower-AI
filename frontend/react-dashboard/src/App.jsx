@@ -18,6 +18,7 @@ import {
   canCreateHostedBackup,
   getUsbCompanionBackupStatus,
   getUsbCompanionStatus,
+  inspectEncryptedBackupWithCompanion,
   sendHostedBackupToCompanion,
 } from './usb-companion.js'
 import './App.css'
@@ -3525,6 +3526,12 @@ function BackupRecoveryPage({
   const [companionDevice, setCompanionDevice] = useState(null)
   const [companionBackupStatus, setCompanionBackupStatus] = useState(null)
   const [selectedUsbDrive, setSelectedUsbDrive] = useState('')
+  const [backupPreviewFile, setBackupPreviewFile] = useState(null)
+  const [backupPreviewPassword, setBackupPreviewPassword] = useState('')
+  const [backupPreview, setBackupPreview] = useState(null)
+  const [selectedPreviewEntry, setSelectedPreviewEntry] = useState('')
+  const [previewRunning, setPreviewRunning] = useState(false)
+  const [previewError, setPreviewError] = useState('')
   const hostedMode = Boolean(backupData?.providerRecovery)
   const checks = backupData?.checks ?? []
   const backupAvailable = backupData?.available === true
@@ -3609,6 +3616,36 @@ function BackupRecoveryPage({
   const filteredChecks = backupChecks.filter(check =>
     filter === 'ALL' || check.status === filter
   )
+  const selectedPreview =
+    backupPreview?.entries.find(entry => entry.name === selectedPreviewEntry) ??
+    backupPreview?.entries[0]
+  const formatBackupSize = bytes => {
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+
+  const inspectBackup = async () => {
+    setPreviewRunning(true)
+    setPreviewError('')
+    setBackupPreview(null)
+    try {
+      if (companionBackupStatus === null) {
+        throw new Error('The local companion is not reachable; backup previews are processed on this computer.')
+      }
+      const result = await inspectEncryptedBackupWithCompanion({
+        file: backupPreviewFile,
+        password: backupPreviewPassword,
+      })
+      setBackupPreview(result)
+      setSelectedPreviewEntry(result.entries[0]?.name ?? '')
+    } catch (error) {
+      setPreviewError(error.message)
+    } finally {
+      setBackupPreviewPassword('')
+      setPreviewRunning(false)
+    }
+  }
 
   const createBackup = async () => {
     setBackupRunning(true)
@@ -3945,6 +3982,106 @@ function BackupRecoveryPage({
           <span>{passed} passed / {failed} failed</span>
         </div>
       </section>
+
+      {isAdministrator && (
+        <section className="panel backup-preview-panel">
+          <div className="panel-heading">
+            <div>
+              <h3>View an encrypted backup</h3>
+              <p>Preview archive contents locally without extracting the full backup.</p>
+            </div>
+            <LockKeyhole size={20} />
+          </div>
+          <p className="backup-preview-privacy">
+            The selected file and password are sent only to the local Windows
+            companion, not to the CAP service. Preview supports archives up to
+            50 MB and displays limited text snippets. Use the recovery command
+            to extract every file.
+          </p>
+          <div className="backup-preview-controls">
+            <label>
+              Encrypted backup (.ctbak)
+              <input
+                type="file"
+                accept=".ctbak"
+                disabled={previewRunning}
+                onChange={event => {
+                  setBackupPreviewFile(event.target.files?.[0] ?? null)
+                  setBackupPreview(null)
+                  setPreviewError('')
+                }}
+              />
+            </label>
+            <label>
+              Backup password
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={backupPreviewPassword}
+                disabled={previewRunning}
+                onChange={event => setBackupPreviewPassword(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              disabled={
+                previewRunning ||
+                !backupPreviewFile ||
+                !backupPreviewPassword ||
+                companionBackupStatus === null
+              }
+              onClick={inspectBackup}
+            >
+              {previewRunning ? 'Decrypting locally...' : 'Preview backup'}
+            </button>
+          </div>
+          {previewError && <p className="operation-error" role="alert">{previewError}</p>}
+          {backupPreview && (
+            <div className="backup-preview-results">
+              <p>
+                <strong>{backupPreview.filename}</strong>
+                {' · '}{backupPreview.entries.length} entries
+                {backupPreview.generatedAt && ` · Created ${formatDate(backupPreview.generatedAt)}`}
+              </p>
+              <div className="backup-preview-browser">
+                <div className="backup-preview-entry-list" aria-label="Backup entries">
+                  {backupPreview.entries.map(entry => (
+                    <button
+                      type="button"
+                      key={entry.name}
+                      className={entry.name === selectedPreview?.name ? 'selected' : ''}
+                      aria-pressed={entry.name === selectedPreview?.name}
+                      onClick={() => setSelectedPreviewEntry(entry.name)}
+                    >
+                      <span>{entry.name}</span>
+                      <small>{entry.kind} · {formatBackupSize(entry.sizeBytes)}</small>
+                    </button>
+                  ))}
+                </div>
+                {selectedPreview && (
+                  <article className="backup-preview-content">
+                    <h4>{selectedPreview.name}</h4>
+                    {selectedPreview.kind === 'TEXT' ? (
+                      <>
+                        <pre>{selectedPreview.preview || '(Empty file)'}</pre>
+                        {selectedPreview.previewTruncated && (
+                          <small>Preview is truncated. Extract the archive to view the full file.</small>
+                        )}
+                      </>
+                    ) : (
+                      <p>
+                        {selectedPreview.kind === 'SQLITE'
+                          ? 'SQLite database snapshot. Extract the archive to inspect its tables.'
+                          : 'Binary entry. Extract the archive to inspect this file.'}
+                      </p>
+                    )}
+                  </article>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="backup-information-note">
         <ShieldCheck size={19} />
