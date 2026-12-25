@@ -2637,8 +2637,8 @@ function DemoAgentSetupPage({ authCredentials }) {
   }
 
   return (
-    <div className="operations-grid">
-      <section className="operation-card">
+    <div className="operations-grid agent-setup-grid">
+      <section className="operation-card agent-setup-card">
         <h2>Hosted demo agent</h2>
         <p>
           Provision a bounded simulator agent, its INR purchase permission, and

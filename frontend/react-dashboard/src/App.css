@@ -281,6 +281,38 @@
 .operation-card h2 { font-size: 15px; }
 .operation-card h3 { font-size: 13px; }
 
+.agent-setup-grid {
+  grid-template-columns: minmax(0, 440px);
+}
+
+.agent-setup-card {
+  gap: 12px;
+  padding: 18px;
+}
+
+.agent-setup-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.agent-setup-card .operation-queue-item {
+  padding: 8px 10px;
+}
+
+.agent-setup-card .operation-result {
+  display: grid;
+  gap: 5px;
+}
+
+.agent-setup-card .operation-result p {
+  color: #536176;
+}
+
+.agent-setup-card button {
+  min-height: 34px;
+}
+
 .operation-queue {
   display: grid;
   gap: 8px;
