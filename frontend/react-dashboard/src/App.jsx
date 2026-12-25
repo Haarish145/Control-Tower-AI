@@ -1060,6 +1060,7 @@ function formatAuditDetails(value) {
 function AdminOperationsPage({ authCredentials }) {
   const { data, error, loading, refresh } = useAdminOperationsQueue(authCredentials)
   const [receiptAuditSummary, setReceiptAuditSummary] = useState(null)
+  const [expandedRecordID, setExpandedRecordID] = useState(null)
   const records = data?.records ?? []
   const reminders = data?.reminders ?? []
 
@@ -1146,9 +1147,22 @@ function AdminOperationsPage({ authCredentials }) {
           <div className="admin-ops-records">
             {records.map(record => {
               const request = record.request
+              const isExpanded = expandedRecordID === request.ID
               return (
-                <details className="admin-ops-record" key={request.ID}>
-                  <summary>
+                <details
+                  className="admin-ops-record"
+                  key={request.ID}
+                  open={isExpanded}
+                >
+                  <summary
+                    aria-expanded={isExpanded}
+                    onClick={(event) => {
+                      event.preventDefault()
+                      setExpandedRecordID(currentID =>
+                        currentID === request.ID ? null : request.ID
+                      )
+                    }}
+                  >
                     <strong>{request.ID}</strong>
                     <span>{request.actionType} · {request.amount} {request.currency}</span>
                     <span>Policy: {request.evaluationDecision || 'NOT EVALUATED'}</span>
