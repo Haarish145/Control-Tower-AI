@@ -828,7 +828,7 @@ this.on('evaluateRequest', async (req) => {
         })
         : '';
 
-    await INSERT.into('controltower_db_PolicyEvaluation').entries({
+    await INSERT.into(DbPolicyEvaluation).entries({
         ID: policyEvaluationID,
         request_ID: requestID,
         policy_ID: selectedPolicy?.ID ? String(selectedPolicy.ID) : '',
@@ -841,7 +841,7 @@ this.on('evaluateRequest', async (req) => {
     });
 
     const savedPolicyEvaluation = await SELECT.one
-        .from('controltower_db_PolicyEvaluation')
+        .from(DbPolicyEvaluation)
         .where({ ID: policyEvaluationID });
 
     if (
