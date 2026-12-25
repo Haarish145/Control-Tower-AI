@@ -1640,12 +1640,13 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
     setResult(null)
     let createdRequestID = ''
     try {
+      const requestHeaders = await getRequestAuthHeaders(authCredentials, 'POST')
       const createResponse = await fetch('/odata/v4/control-tower/Requests', {
         method: 'POST',
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
-          ...await getRequestAuthHeaders(authCredentials, 'POST'),
+          ...requestHeaders,
         },
         body: JSON.stringify({
           agent_ID: agentID,
@@ -1672,7 +1673,7 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            ...await getRequestAuthHeaders(authCredentials, 'POST'),
+            ...requestHeaders,
           },
           body: JSON.stringify(body),
         })
@@ -1681,8 +1682,10 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
         return payload
       }
 
-      const policy = await executeAction('evaluateRequest', { requestID: created.ID })
-      const risk = await executeAction('evaluateRisk', { requestID: created.ID })
+      const [policy, risk] = await Promise.all([
+        executeAction('evaluateRequest', { requestID: created.ID }),
+        executeAction('evaluateRisk', { requestID: created.ID }),
+      ])
       const control = await executeAction('evaluateControl', { requestID: created.ID })
       setRequestID(created.ID)
       setApprovalID(control.approvalID || '')
@@ -1755,13 +1758,14 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
     setResult(null)
     let acceptedProposal
     try {
+      const requestHeaders = await getRequestAuthHeaders(authCredentials, 'POST')
       const postAction = async (action, body) => {
         const response = await fetch(`/odata/v4/control-tower/${action}`, {
           method: 'POST',
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            ...await getRequestAuthHeaders(authCredentials, 'POST'),
+            ...requestHeaders,
           },
           body: JSON.stringify(body),
         })
@@ -1780,8 +1784,10 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
         return
       }
 
-      const policy = await postAction('evaluateRequest', { requestID: acceptedProposal.requestID })
-      const risk = await postAction('evaluateRisk', { requestID: acceptedProposal.requestID })
+      const [policy, risk] = await Promise.all([
+        postAction('evaluateRequest', { requestID: acceptedProposal.requestID }),
+        postAction('evaluateRisk', { requestID: acceptedProposal.requestID }),
+      ])
       const control = await postAction('evaluateControl', { requestID: acceptedProposal.requestID })
       setResult({
         status: 200,
@@ -1881,7 +1887,7 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
               disabled={running || !requestIsComplete}
               onClick={submitRequest}
             >
-              Create and evaluate
+              {running ? 'Creating and evaluating...' : 'Create and evaluate'}
             </button>
           </section>
         )}
@@ -2057,7 +2063,7 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
               disabled={running || !aiProposalJSON.trim()}
               onClick={submitProposalAndEvaluate}
             >
-              Submit and evaluate
+              {running ? 'Submitting and evaluating...' : 'Submit and evaluate'}
             </button>
           </section>
         )}
@@ -2382,7 +2388,7 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
               disabled={running || !requestID || !receipt.trim()}
               onClick={() => callAction('executeAtSAP', { requestID, receipt })}
             >
-              Execute at SAP simulator
+              {running ? 'Executing in simulator...' : 'Execute at SAP simulator'}
             </button>
           </section>
         )}

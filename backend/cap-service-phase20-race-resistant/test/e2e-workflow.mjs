@@ -233,8 +233,10 @@ async function main() {
     'PATCH',
   )
 
-  const policy = await call('REQUESTER_TEST_USER', '/evaluateRequest', 'POST', { requestID })
-  const risk = await call('REQUESTER_TEST_USER', '/evaluateRisk', 'POST', { requestID })
+  const [policy, risk] = await Promise.all([
+    call('REQUESTER_TEST_USER', '/evaluateRequest', 'POST', { requestID }),
+    call('REQUESTER_TEST_USER', '/evaluateRisk', 'POST', { requestID }),
+  ])
   const control = await call('REQUESTER_TEST_USER', '/evaluateControl', 'POST', { requestID })
   await call('ADMINISTRATOR_TEST_USER', '/assignExecutionIssuer', 'POST', {
     requestID,

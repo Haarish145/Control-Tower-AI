@@ -4160,3 +4160,22 @@
     gap: 4px;
   }
 }
+
+@media (min-width: 1001px) and (max-width: 1400px) {
+  .sidebar {
+    width: 220px;
+  }
+
+  .topbar {
+    height: 64px;
+    padding: 0 24px;
+  }
+
+  .content {
+    padding: 22px 24px 18px;
+  }
+
+  .page-heading h1 {
+    font-size: 24px;
+  }
+}
