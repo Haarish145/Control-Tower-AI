@@ -330,6 +330,9 @@ Set-Location backend\cap-service-phase20-race-resistant
 npm run usb:companion:install
 ```
 
+Rerun this command after updating the repository so the running companion is
+restarted with the current source.
+
 The installer allows only `https://control-tower-ai-h14.vercel.app` by default.
 For another dashboard origin, pass its exact HTTPS origin:
 

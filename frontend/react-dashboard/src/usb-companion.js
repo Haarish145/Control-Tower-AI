@@ -182,6 +182,11 @@ export async function sendHostedBackupToCompanion({
     throw new Error('Local backup companion returned an invalid response.')
   }
   if (!response.ok) {
+    if (payload?.detail === 'Backup transfer headers are invalid.') {
+      throw new Error(
+        'The local USB companion appears outdated. Run npm run usb:companion:install from the backend folder, then retry.'
+      )
+    }
     throw new Error(payload?.detail || `Local backup copy failed with HTTP ${response.status}.`)
   }
   if (

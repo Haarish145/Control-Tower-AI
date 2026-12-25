@@ -51,46 +51,7 @@ Register-ScheduledTask `
   -Description 'Loopback USB detection and verified backup-copy companion for CONTROLTOWER AI.' `
   -Force | Out-Null
 
-$companionIsRunning = $false
-try {
-  $status = Invoke-RestMethod `
-    -Uri 'http://127.0.0.1:4317/v1/usb/status' `
-    -Headers @{ Origin = $origin } `
-    -TimeoutSec 3 `
-    -ErrorAction Stop
-  $backupRoute = Invoke-WebRequest `
-    -Uri 'http://127.0.0.1:4317/v1/backups' `
-    -Method Options `
-    -Headers @{
-      Origin = $origin
-      'Access-Control-Request-Method' = 'POST'
-    } `
-    -TimeoutSec 3 `
-    -UseBasicParsing `
-    -ErrorAction Stop
-  $inspectRoute = Invoke-WebRequest `
-    -Uri 'http://127.0.0.1:4317/v1/backups/inspect' `
-    -Method Options `
-    -Headers @{
-      Origin = $origin
-      'Access-Control-Request-Method' = 'POST'
-    } `
-    -TimeoutSec 3 `
-    -UseBasicParsing `
-    -ErrorAction Stop
-  $companionIsRunning =
-    $status.detectionSource -eq 'LOCAL_COMPANION' -and
-    $backupRoute.StatusCode -eq 204 -and
-    $inspectRoute.StatusCode -eq 204
-} catch {
-  $companionIsRunning = $false
-}
-
-if ($companionIsRunning) {
-  Write-Output "Installed '$taskName' for $identity; the companion is already running."
-  Write-Output 'The scheduled task will start it automatically at the next Windows sign-in.'
-} else {
-  Start-ScheduledTask -TaskName $taskName
-  Write-Output "Installed and started '$taskName' for $identity."
-}
+& $starterScript -DashboardOrigin $origin
+Write-Output "Installed '$taskName' for $identity and refreshed the companion from current source."
+Write-Output 'The scheduled task will start it automatically at the next Windows sign-in.'
 Write-Output "Dashboard origin allowed: $origin"

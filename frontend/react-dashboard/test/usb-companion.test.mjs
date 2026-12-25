@@ -194,6 +194,19 @@ test('allows an encrypted local-only transfer when no USB drive is selected', as
   assert.equal(Object.hasOwn(requestHeaders, 'X-ControlTower-USB-Drive'), false)
 })
 
+test('explains how to refresh an outdated companion after it rejects backup headers', async () => {
+  await assert.rejects(
+    sendHostedBackupToCompanion({
+      archiveBase64: Buffer.from('encrypted archive').toString('base64'),
+      filename: 'controltower-backup-20261225T120000Z.zip',
+      sha256: 'a'.repeat(64),
+      fetchImpl: async () =>
+        response({ detail: 'Backup transfer headers are invalid.' }, false),
+    }),
+    /USB companion appears outdated.*npm run usb:companion:install/
+  )
+})
+
 test('previews an encrypted archive only through the local companion', async () => {
   const file = {
     name: 'controltower-backup-20261225T120000Z.zip',

@@ -65,13 +65,6 @@ function Test-CompanionReady {
   }
 }
 
-try {
-  if (Test-CompanionReady) {
-    return
-  }
-} catch {
-}
-
 $listenerIds = @(
   Get-NetTCPConnection -LocalPort 4317 -State Listen -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty OwningProcess -Unique
