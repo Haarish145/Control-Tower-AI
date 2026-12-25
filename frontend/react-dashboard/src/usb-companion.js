@@ -2,6 +2,8 @@ export const USB_COMPANION_URL = 'http://127.0.0.1:4317/v1/usb/status'
 export const USB_COMPANION_BACKUP_STATUS_URL = 'http://127.0.0.1:4317/v1/backups/status'
 export const USB_COMPANION_BACKUP_URL = 'http://127.0.0.1:4317/v1/backups'
 export const USB_COMPANION_BACKUP_INSPECT_URL = 'http://127.0.0.1:4317/v1/backups/inspect'
+const BACKUP_FILENAME_PATTERN =
+  /^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.(?:zip|ctbak)$/
 
 const unavailableStatus = detail => ({
   status: 'UNAVAILABLE',
@@ -115,7 +117,7 @@ export async function getUsbCompanionBackupStatus(
       typeof payload !== 'object' ||
       !['PASS', 'PARTIAL', 'FAIL'].includes(payload.overallStatus) ||
       typeof payload.filename !== 'string' ||
-      !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(payload.filename) ||
+      !BACKUP_FILENAME_PATTERN.test(payload.filename) ||
       !['PASS', 'FAIL'].includes(payload.localArchive?.status) ||
       !['PASS', 'FAIL', 'SKIPPED'].includes(payload.usbArchive?.status)
     ) {
@@ -138,7 +140,7 @@ export async function sendHostedBackupToCompanion({
   if (
     typeof archiveBase64 !== 'string' ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(archiveBase64) ||
-    !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(filename) ||
+    !BACKUP_FILENAME_PATTERN.test(filename) ||
     !/^[a-f0-9]{64}$/.test(sha256) ||
     (usbDrive !== undefined && usbDrive !== '' && !/^[A-Z]:$/.test(usbDrive))
   ) {
@@ -204,12 +206,12 @@ export async function inspectEncryptedBackupWithCompanion({
   if (
     !file ||
     typeof file.name !== 'string' ||
-    !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(file.name) ||
+    !BACKUP_FILENAME_PATTERN.test(file.name) ||
     !Number.isSafeInteger(file.size) ||
     file.size < 1 ||
     file.size > 50 * 1024 * 1024
   ) {
-    throw new Error('Choose a valid .ctbak file no larger than 50 MB.')
+    throw new Error('Choose a valid .zip or legacy .ctbak file no larger than 50 MB.')
   }
   if (typeof password !== 'string' || password.trim().length < 16) {
     throw new Error('Enter the backup password (at least 16 characters).')

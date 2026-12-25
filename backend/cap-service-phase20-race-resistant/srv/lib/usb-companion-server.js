@@ -15,7 +15,7 @@ import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { previewEncryptedBackupArchive } from './backup-service.js'
+import { previewBackupArchive } from './backup-service.js'
 import { getUsbDeviceStatus } from './usb-device-monitor.js'
 
 const STATUS_PATH = '/v1/usb/status'
@@ -25,6 +25,10 @@ const BACKUP_INSPECT_PATH = '/v1/backups/inspect'
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost'])
 const MAX_ARCHIVE_BYTES = 400 * 1024 * 1024
 const MAX_PREVIEW_ARCHIVE_BYTES = 50 * 1024 * 1024
+const BACKUP_DIRECTORY_NAME = 'Control Tower Backups'
+const LEGACY_BACKUP_DIRECTORY_NAME = 'CONTROLTOWER-BACKUPS'
+const BACKUP_FILENAME_PATTERN =
+  /^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.(?:zip|ctbak)$/
 const STATUS_FILENAME = '.controltower-backup-status.json'
 const DOWNLOADS_QUERY = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -200,10 +204,10 @@ export async function writeVerifiedBackupCopies({
   usbDrive,
   readStatus = () => getUsbDeviceStatus({ platform: 'win32' }),
   getDownloadsDirectory = getWindowsDownloadsDirectory,
-  getUsbBackupDirectory = drive => path.join(`${drive}\\`, 'CONTROLTOWER-BACKUPS'),
+  getUsbBackupDirectory = drive => path.join(`${drive}\\`, BACKUP_DIRECTORY_NAME),
   now = () => new Date(),
 }) {
-  if (!/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(filename)) {
+  if (!BACKUP_FILENAME_PATTERN.test(filename)) {
     throw new UsbCompanionRequestError(400, 'Backup archive filename is invalid.')
   }
   if (
@@ -241,12 +245,12 @@ export async function writeVerifiedBackupCopies({
     if (typeof downloadsDirectory !== 'string' || !path.isAbsolute(downloadsDirectory)) {
       throw new Error('Resolved Downloads folder is not an absolute path.')
     }
-    const localDirectory = path.join(downloadsDirectory, 'CONTROLTOWER-BACKUPS')
+    const localDirectory = path.join(downloadsDirectory, BACKUP_DIRECTORY_NAME)
     const localPath = writeAndVerifyArchive(localDirectory, filename, archive, sha256)
     report.localArchive = {
       status: 'PASS',
       path: localPath,
-      detail: 'Archive saved under the current Windows user Downloads folder and verified by SHA-256.',
+      detail: 'Password-protected archive saved under Downloads\\Control Tower Backups and verified by SHA-256.',
     }
   } catch (error) {
     report.localArchive.detail = `Downloads archive creation or verification failed: ${error.message}`
@@ -277,7 +281,7 @@ export async function writeVerifiedBackupCopies({
       report.usbArchive = {
         status: 'PASS',
         path: usbPath,
-        detail: `Archive saved to ${usbDrive}\\CONTROLTOWER-BACKUPS and verified by SHA-256.`,
+        detail: `Password-protected archive saved to ${usbDrive}\\Control Tower Backups and verified by SHA-256.`,
       }
     }
   } catch (error) {
@@ -292,7 +296,7 @@ export async function writeVerifiedBackupCopies({
         : 'FAIL'
   if (downloadsDirectory) {
     try {
-      saveBackupStatus(path.join(downloadsDirectory, 'CONTROLTOWER-BACKUPS'), report)
+      saveBackupStatus(path.join(downloadsDirectory, BACKUP_DIRECTORY_NAME), report)
     } catch (error) {
       report.statusReportError = `Backup result could not be saved locally: ${error.message}`
     }
@@ -301,12 +305,12 @@ export async function writeVerifiedBackupCopies({
 }
 
 function readLastBackupStatus(downloadsDirectory) {
-  const statusPath = path.join(
-    downloadsDirectory,
-    'CONTROLTOWER-BACKUPS',
-    STATUS_FILENAME
-  )
-  if (!existsSync(statusPath)) {
+  const statusPaths = [
+    path.join(downloadsDirectory, BACKUP_DIRECTORY_NAME, STATUS_FILENAME),
+    path.join(downloadsDirectory, LEGACY_BACKUP_DIRECTORY_NAME, STATUS_FILENAME),
+  ]
+  const statusPath = statusPaths.find(candidate => existsSync(candidate))
+  if (!statusPath) {
     return { available: false, overallStatus: 'NOT_RUN' }
   }
   const report = JSON.parse(readFileSync(statusPath, 'utf8'))
@@ -314,7 +318,7 @@ function readLastBackupStatus(downloadsDirectory) {
     !report ||
     !['PASS', 'PARTIAL', 'FAIL'].includes(report.overallStatus) ||
     typeof report.filename !== 'string' ||
-    !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(report.filename) ||
+    !BACKUP_FILENAME_PATTERN.test(report.filename) ||
     !['PASS', 'FAIL'].includes(report.localArchive?.status) ||
     !['PASS', 'FAIL', 'SKIPPED'].includes(report.usbArchive?.status)
   ) {
@@ -374,7 +378,7 @@ export function createUsbCompanionServer({
   readStatus = () => getUsbDeviceStatus({ platform: 'win32' }),
   readBackupStatus = async () => readLastBackupStatus(await getWindowsDownloadsDirectory()),
   saveBackup = options => writeVerifiedBackupCopies({ ...options, readStatus }),
-  inspectBackup = previewEncryptedBackupArchive,
+  inspectBackup = previewBackupArchive,
 } = {}) {
   if (!(allowedOrigins instanceof Set) || allowedOrigins.size === 0) {
     throw new TypeError('USB companion requires an explicit dashboard origin allowlist.')
@@ -453,7 +457,7 @@ export function createUsbCompanionServer({
         const encodedPassword = request.headers['x-controltower-backup-password']
         if (
           typeof filename !== 'string' ||
-          !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(filename) ||
+          !BACKUP_FILENAME_PATTERN.test(filename) ||
           typeof encodedPassword !== 'string' ||
           encodedPassword.length > 4096
         ) {
@@ -470,7 +474,7 @@ export function createUsbCompanionServer({
         }
 
         const archive = await readRequestBody(request, MAX_PREVIEW_ARCHIVE_BYTES)
-        const preview = await inspectBackup(archive, password)
+        const preview = await inspectBackup(archive, password, filename)
         return jsonResponse(response, 200, { filename, ...preview })
       } catch (error) {
         const statusCode =
@@ -492,9 +496,7 @@ export function createUsbCompanionServer({
         }
         if (
           typeof request.headers['x-controltower-filename'] !== 'string' ||
-          !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(
-            request.headers['x-controltower-filename']
-          ) ||
+          !BACKUP_FILENAME_PATTERN.test(request.headers['x-controltower-filename']) ||
           typeof request.headers['x-controltower-sha256'] !== 'string' ||
           !/^[a-f0-9]{64}$/.test(request.headers['x-controltower-sha256']) ||
           (request.headers['x-controltower-usb-drive'] !== undefined &&

@@ -6,6 +6,12 @@ import {
   randomUUID,
   scryptSync,
 } from 'node:crypto';
+import {
+  Uint8ArrayReader,
+  Uint8ArrayWriter,
+  ZipReader,
+  ZipWriter,
+} from '@zip.js/zip.js';
 import { DatabaseSync } from 'node:sqlite';
 import {
   existsSync,
@@ -38,6 +44,8 @@ const MAX_BACKUP_PREVIEW_UNCOMPRESSED_BYTES = 60 * 1024 * 1024;
 const MAX_BACKUP_PREVIEW_BYTES = 512 * 1024;
 const MAX_BACKUP_PREVIEW_ENTRY_BYTES = 8192;
 const MAX_BACKUP_PREVIEW_ENTRIES = 2000;
+const MAX_HOSTED_EXPORT_PREVIEW_UNCOMPRESSED_BYTES = 60 * 1024 * 1024;
+const MAX_HOSTED_EXPORT_PREVIEW_BYTES = 512 * 1024;
 const ARCHIVE_MAGIC = Buffer.from('CTBK2');
 const ARCHIVE_SALT_BYTES = 16;
 const ARCHIVE_NONCE_BYTES = 12;
@@ -304,38 +312,34 @@ export function verifyEncryptedBackupArchive(
   return manifest;
 }
 
-export function previewEncryptedBackupArchive(archive, password) {
-  const manifest = verifyEncryptedBackupArchive(archive, password, {
-    maxUncompressedBytes: MAX_BACKUP_PREVIEW_UNCOMPRESSED_BYTES,
-  });
-  if (manifest.entries.length > MAX_BACKUP_PREVIEW_ENTRIES) {
+function previewBackupEntries(entries, maxPreviewBytes = MAX_BACKUP_PREVIEW_BYTES) {
+  if (entries.length > MAX_BACKUP_PREVIEW_ENTRIES) {
     throw new BackupServiceError(
       413,
       `Backup contains more than ${MAX_BACKUP_PREVIEW_ENTRIES} files; use the recovery command to extract it.`
     );
   }
 
-  let previewBytesRemaining = MAX_BACKUP_PREVIEW_BYTES;
-  const entries = manifest.entries.map(entry => {
-    if (entry.name.length > 512) {
+  let previewBytesRemaining = maxPreviewBytes;
+  const previews = entries.map(({ name, contents }) => {
+    if (typeof name !== 'string' || name.length > 512) {
       throw new BackupServiceError(413, 'Backup entry names exceed the safe preview limit.')
     }
-    const contents = Buffer.from(entry.data, 'base64');
     const sqliteHeader = Buffer.from('SQLite format 3\u0000', 'binary');
     if (contents.subarray(0, sqliteHeader.length).equals(sqliteHeader)) {
       return {
-        name: entry.name,
-        sizeBytes: entry.size,
+        name,
+        sizeBytes: contents.length,
         kind: 'SQLITE',
         preview: '',
         previewTruncated: false,
       };
     }
 
-    if (!/\.(?:csv|json|jsonl|log|md|txt)$/i.test(entry.name)) {
+    if (!/\.(?:csv|json|jsonl|log|md|txt)$/i.test(name)) {
       return {
-        name: entry.name,
-        sizeBytes: entry.size,
+        name,
+        sizeBytes: contents.length,
         kind: 'BINARY',
         preview: '',
         previewTruncated: false,
@@ -348,24 +352,128 @@ export function previewEncryptedBackupArchive(archive, password) {
       previewBytesRemaining
     );
     let preview = contents.subarray(0, previewLength).toString('utf8');
-    if (previewLength < contents.length && /\.jsonl$/i.test(entry.name)) {
+    if (previewLength < contents.length && /\.jsonl$/i.test(name)) {
       const lastNewline = preview.lastIndexOf('\n');
       if (lastNewline >= 0) preview = preview.slice(0, lastNewline + 1);
     }
     previewBytesRemaining -= Buffer.byteLength(preview, 'utf8');
     return {
-      name: entry.name,
-      sizeBytes: entry.size,
+      name,
+      sizeBytes: contents.length,
       kind: 'TEXT',
       preview,
       previewTruncated: Buffer.byteLength(preview, 'utf8') < contents.length,
     };
   });
 
+  return previews;
+}
+
+export function previewEncryptedBackupArchive(archive, password) {
+  const manifest = verifyEncryptedBackupArchive(archive, password, {
+    maxUncompressedBytes: MAX_BACKUP_PREVIEW_UNCOMPRESSED_BYTES,
+  });
+  const entries = manifest.entries.map(entry => ({
+    name: entry.name,
+    contents: Buffer.from(entry.data, 'base64'),
+  }));
   return {
     generatedAt: manifest.createdAt,
-    entries,
+    entries: previewBackupEntries(entries),
   };
+}
+
+export async function previewPasswordProtectedZipArchive(archive, password) {
+  if (
+    !Buffer.isBuffer(archive) ||
+    archive.length < 22 ||
+    archive.length > MAX_HOSTED_EXPORT_ARCHIVE_BYTES
+  ) {
+    throw new Error('Encrypted ZIP backup is incomplete or exceeds the preview size limit.');
+  }
+  if (typeof password !== 'string' || password.trim().length < 16) {
+    throw new Error('A valid backup password is required.');
+  }
+
+  const reader = new ZipReader(new Uint8ArrayReader(archive));
+  try {
+    const zipEntries = await reader.getEntries();
+    if (zipEntries.length === 0) {
+      throw new Error('Encrypted ZIP backup has no files.');
+    }
+    if (zipEntries.length > MAX_BACKUP_PREVIEW_ENTRIES) {
+      throw new BackupServiceError(
+        413,
+        `Backup contains more than ${MAX_BACKUP_PREVIEW_ENTRIES} files; use 7-Zip to extract it.`
+      );
+    }
+    let uncompressedBytes = 0;
+    for (const entry of zipEntries) {
+      const pathParts =
+        typeof entry.filename === 'string' ? entry.filename.split('/') : [];
+      if (
+        entry.directory ||
+        entry.encrypted !== true ||
+        pathParts.length === 0 ||
+        pathParts.some(part =>
+          !/^[A-Za-z0-9._-]+$/.test(part) || part === '.' || part === '..'
+        ) ||
+        !Number.isSafeInteger(entry.uncompressedSize) ||
+        entry.uncompressedSize < 0
+      ) {
+        throw new Error('Encrypted ZIP backup contains invalid entry metadata.');
+      }
+      uncompressedBytes += entry.uncompressedSize;
+      if (uncompressedBytes > MAX_HOSTED_EXPORT_PREVIEW_UNCOMPRESSED_BYTES) {
+        throw new BackupServiceError(
+          413,
+          'ZIP backup contents exceed the safe preview size. Extract the archive with 7-Zip instead.'
+        );
+      }
+    }
+
+    const entries = [];
+    for (const entry of zipEntries) {
+      const contents = await entry.getData(new Uint8ArrayWriter(), { password });
+      if (contents.length !== entry.uncompressedSize) {
+        throw new Error('Encrypted ZIP backup entry size verification failed.');
+      }
+      entries.push({ name: entry.filename, contents: Buffer.from(contents) });
+    }
+
+    return {
+      generatedAt: null,
+      entries: previewBackupEntries(entries, MAX_HOSTED_EXPORT_PREVIEW_BYTES),
+    };
+  } catch (error) {
+    if (error instanceof BackupServiceError) throw error;
+    throw new Error('Backup password is incorrect or the ZIP archive is damaged.');
+  } finally {
+    await reader.close();
+  }
+}
+
+export async function previewBackupArchive(archive, password, filename) {
+  if (typeof filename === 'string' && filename.toLowerCase().endsWith('.zip')) {
+    return previewPasswordProtectedZipArchive(archive, password);
+  }
+  return previewEncryptedBackupArchive(archive, password);
+}
+
+async function createPasswordProtectedZip(entries, password) {
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  try {
+    for (const entry of entries) {
+      await writer.add(entry.name, new Uint8ArrayReader(entry.contents), {
+        password,
+        encryptionStrength: 3,
+      });
+    }
+    return Buffer.from(await writer.close());
+  } catch (error) {
+    await writer.close().catch(() => {});
+    throw new BackupServiceError(500, `Password-protected ZIP creation failed: ${error.message}`);
+  }
 }
 
 export async function createHostedBackupExport({
@@ -490,20 +598,19 @@ export async function createHostedBackupExport({
     );
     entries.unshift({ name: 'postgres-export-manifest.json', contents: snapshotManifest });
 
-    const archive = encryptEntries(entries, password, generatedAt.toISOString());
+    const archive = await createPasswordProtectedZip(entries, password);
     if (archive.length > MAX_HOSTED_EXPORT_ARCHIVE_BYTES) {
       throw new BackupServiceError(
         413,
-        `Encrypted hosted export exceeds the ${MAX_HOSTED_EXPORT_ARCHIVE_BYTES / (1024 * 1024)} MB archive safety limit.`
+        `Password-protected hosted ZIP exceeds the ${MAX_HOSTED_EXPORT_ARCHIVE_BYTES / (1024 * 1024)} MB archive safety limit.`
       );
     }
-    verifyEncryptedBackupArchive(archive, password);
 
     const timestamp = generatedAt.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
     const uniqueSuffix = randomBytes(4).readUInt32BE(0);
     return {
       generatedAt: generatedAt.toISOString(),
-      filename: `controltower-backup-${timestamp}-${uniqueSuffix}.ctbak`,
+      filename: `controltower-backup-${timestamp}-${uniqueSuffix}.zip`,
       sha256: createHash('sha256').update(archive).digest('hex'),
       sizeBytes: archive.length,
       archiveBase64: archive.toString('base64'),

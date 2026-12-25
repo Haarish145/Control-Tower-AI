@@ -120,7 +120,7 @@ test('writes and verifies separate Downloads and selected USB archive copies', a
   const downloads = path.join(root, 'Downloads')
   const usbDirectory = path.join(root, 'USB')
   const archive = Buffer.from('encrypted archive fixture')
-  const filename = 'controltower-backup-20260102T030405Z-123.ctbak'
+  const filename = 'controltower-backup-20260102T030405Z-123.zip'
   const sha256 = createHash('sha256').update(archive).digest('hex')
 
   try {
@@ -134,7 +134,7 @@ test('writes and verifies separate Downloads and selected USB archive copies', a
       readStatus: async () => connectedStatus,
       now: () => new Date('2026-01-02T03:04:05.000Z'),
     })
-    const localPath = path.join(downloads, 'CONTROLTOWER-BACKUPS', filename)
+    const localPath = path.join(downloads, 'Control Tower Backups', filename)
     const usbPath = path.join(usbDirectory, filename)
 
     assert.equal(report.overallStatus, 'PASS')
@@ -142,7 +142,7 @@ test('writes and verifies separate Downloads and selected USB archive copies', a
     assert.equal(report.usbArchive.status, 'PASS')
     assert.equal(createHash('sha256').update(readFileSync(localPath)).digest('hex'), sha256)
     assert.equal(createHash('sha256').update(readFileSync(usbPath)).digest('hex'), sha256)
-    assert.ok(existsSync(path.join(downloads, 'CONTROLTOWER-BACKUPS', '.controltower-backup-status.json')))
+    assert.ok(existsSync(path.join(downloads, 'Control Tower Backups', '.controltower-backup-status.json')))
 
     const duplicate = await writeVerifiedBackupCopies({
       filename,
@@ -159,7 +159,7 @@ test('writes and verifies separate Downloads and selected USB archive copies', a
 
     await assert.rejects(
       writeVerifiedBackupCopies({
-        filename: 'controltower-backup-20260102T030405Z-124.ctbak',
+        filename: 'controltower-backup-20260102T030405Z-124.zip',
         archive,
         sha256: '0'.repeat(64),
         usbDrive: 'E:',
@@ -177,7 +177,7 @@ test('writes and verifies separate Downloads and selected USB archive copies', a
 test('keeps the verified Downloads copy and reports a USB disconnect as partial', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'controltower-companion-disconnect-'))
   const archive = Buffer.from('encrypted archive fixture')
-  const filename = 'controltower-backup-20260102T030405Z.ctbak'
+  const filename = 'controltower-backup-20260102T030405Z.zip'
   const sha256 = createHash('sha256').update(archive).digest('hex')
 
   try {
@@ -231,7 +231,7 @@ test('stores a local-only archive when no removable USB drive is connected', asy
     assert.equal(report.localArchive.status, 'PASS')
     assert.equal(report.usbArchive.status, 'SKIPPED')
     assert.match(report.usbArchive.detail, /No external USB drive is connected/)
-    assert.ok(existsSync(path.join(downloads, 'CONTROLTOWER-BACKUPS', filename)))
+    assert.ok(existsSync(path.join(downloads, 'Control Tower Backups', filename)))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -239,7 +239,7 @@ test('stores a local-only archive when no removable USB drive is connected', asy
 
 test('accepts hosted archive transfer only from the allowed origin and validates its response', async () => {
   const archive = Buffer.from('encrypted archive fixture')
-  const filename = 'controltower-backup-20260102T030405Z-123.ctbak'
+  const filename = 'controltower-backup-20260102T030405Z-123.zip'
   const sha256 = createHash('sha256').update(archive).digest('hex')
   let saveCalls = 0
   const server = createUsbCompanionServer({
@@ -335,15 +335,16 @@ test('accepts hosted archive transfer only from the allowed origin and validates
 
 test('decrypts preview requests locally without exposing the password in the response', async () => {
   const archive = Buffer.from('encrypted archive fixture')
-  const filename = 'controltower-backup-20260102T030405Z.ctbak'
+  const filename = 'controltower-backup-20260102T030405Z.zip'
   const password = 'LocalOnly!Backup-Password-2026'
   let inspectCalls = 0
   const server = createUsbCompanionServer({
     allowedOrigins: new Set([dashboardOrigin]),
-    inspectBackup: (receivedArchive, receivedPassword) => {
+    inspectBackup: (receivedArchive, receivedPassword, receivedFilename) => {
       inspectCalls += 1
       assert.deepEqual(receivedArchive, archive)
       assert.equal(receivedPassword, password)
+      assert.equal(receivedFilename, filename)
       return {
         generatedAt: '2026-01-02T03:04:05.000Z',
         entries: [

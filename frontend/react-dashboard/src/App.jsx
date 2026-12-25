@@ -4128,15 +4128,15 @@ function BackupRecoveryPage({
           <p className="backup-preview-privacy">
             The selected file and password are sent only to the local Windows
             companion, not to the CAP service. Preview supports archives up to
-            50 MB and displays limited text snippets. Use the recovery command
-            to extract every file.
+            50 MB and displays limited text snippets. Extract hosted ZIP backups
+            with 7-Zip; use the recovery command for legacy CTBAK files.
           </p>
           <div className="backup-preview-controls">
             <label>
-              Encrypted backup (.ctbak)
+              Encrypted backup (.zip or legacy .ctbak)
               <input
                 type="file"
-                accept=".ctbak"
+                accept=".zip,.ctbak"
                 disabled={previewRunning}
                 onChange={event => {
                   setBackupPreviewFile(event.target.files?.[0] ?? null)

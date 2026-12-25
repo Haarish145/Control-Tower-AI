@@ -303,12 +303,13 @@ reports, alert state, and alert history use PostgreSQL. The simulator still
 does not call an SAP system: real ABAP/RAP connectivity and contracts remain
 unverified. Render runs Linux and cannot directly access a Windows user's
 Downloads folder or USB drive. Hosted manual export therefore snapshots the
-current PostgreSQL schema in a repeatable-read transaction, encrypts it with
-the configured `CONTROLTOWER_BACKUP_PASSWORD`, and transfers only the encrypted
-archive from the Administrator's browser to that user's local companion. The
-export is limited to 25 MB of database/snapshot data and a 50 MB encrypted
-archive to bound hosted-service and browser memory use. It excludes Render
-environment variables and credentials. Neon
+current PostgreSQL schema in a repeatable-read transaction, creates a
+standard AES-256 password-protected ZIP using the configured
+`CONTROLTOWER_BACKUP_PASSWORD`, and transfers only the ZIP from the
+Administrator's browser to that user's local companion. The export is limited
+to 25 MB of database/snapshot data and a 50 MB encrypted archive to bound
+hosted-service and browser memory use. It excludes Render environment
+variables and credentials. Neon
 point-in-time recovery remains the database restore mechanism; the exported
 archive is an additional encrypted snapshot, not an automatic database restore.
 
@@ -344,22 +345,26 @@ configured dashboard origin. It reports drive letter and capacity locally; USB
 status is not uploaded to the CAP API. For Administrator-triggered hosted
 exports, it accepts only a bounded encrypted archive with a strict ControlTower
 filename and matching SHA-256, then writes verified copies to the current
-Windows user's actual Downloads folder under `CONTROLTOWER-BACKUPS` and to the
-selected removable drive under the same folder. Without a connected USB drive,
-the button remains enabled and creates the Downloads copy; the USB result is
-reported as skipped. If multiple USB drives are connected, select a drive first;
-the button stays disabled until one is selected. It cannot write arbitrary paths
-or overwrite existing archive files. The saved result separately reports
-Downloads and USB verification, including partial failure. The installed task
-runs as the current Windows user; allow the browser's local network prompt if
-shown. Keep the companion running for the entire transfer.
+Windows user's actual Downloads folder under `Control Tower Backups` and to the
+selected removable drive under the same folder. Hosted exports are standard
+AES-256 encrypted ZIP files. The archive contains a JSON manifest and readable
+JSONL table snapshots; the files are not individually encrypted, so extract
+them only into a trusted folder. Windows Explorer cannot open AES-encrypted
+ZIPs; use 7-Zip and the configured `CONTROLTOWER_BACKUP_PASSWORD`. Without a
+connected USB drive, the button remains enabled and creates the Downloads copy;
+the USB result is reported as skipped. If multiple USB drives are connected,
+select a drive first; the button stays disabled until one is selected. It cannot
+write arbitrary paths or overwrite existing archive files. The saved result
+separately reports Downloads and USB verification, including partial failure.
+The installed task runs as the current Windows user; allow the browser's local
+network prompt if shown. Keep the companion running for the entire transfer.
 
 Administrators can use **View an encrypted backup** on the Backup & Recovery
-page to select a `.ctbak` file and enter its password. The browser sends the
+page to select a `.zip` file and enter its password. The browser sends the
 archive and password only to the loopback companion; it verifies/decrypts the
 archive locally and returns bounded text previews. Preview is limited to 50 MB
-archives and does not expose complete binary/SQLite contents. Use
-`npm run backup:recover` to extract all entries.
+and does not expose complete binary/SQLite contents. Legacy `.ctbak` files
+remain previewable and recoverable using `npm run backup:recover`.
 
 Before calling the hosted demo verified, run the backend and frontend tests,
 deploy the services, then exercise login, each role boundary, policy and

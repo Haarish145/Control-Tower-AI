@@ -124,7 +124,7 @@ test('validates the saved companion backup report', async () => {
 })
 
 test('transfers only a validated hosted archive and checks the companion copy result', async () => {
-  const filename = 'controltower-backup-20261225T120000Z-123.ctbak'
+  const filename = 'controltower-backup-20261225T120000Z-123.zip'
   const sha256 = 'a'.repeat(64)
   const archiveBase64 = Buffer.from('encrypted archive').toString('base64')
   let requestOptions
@@ -168,7 +168,7 @@ test('transfers only a validated hosted archive and checks the companion copy re
 })
 
 test('allows an encrypted local-only transfer when no USB drive is selected', async () => {
-  const filename = 'controltower-backup-20261225T120000Z-123.ctbak'
+  const filename = 'controltower-backup-20261225T120000Z-123.zip'
   const sha256 = 'a'.repeat(64)
   let requestHeaders
   const report = {
@@ -196,7 +196,7 @@ test('allows an encrypted local-only transfer when no USB drive is selected', as
 
 test('previews an encrypted archive only through the local companion', async () => {
   const file = {
-    name: 'controltower-backup-20261225T120000Z.ctbak',
+    name: 'controltower-backup-20261225T120000Z.zip',
     size: 12,
     content: 'encrypted-data',
   }

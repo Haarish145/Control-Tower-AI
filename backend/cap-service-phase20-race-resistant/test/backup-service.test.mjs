@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { path7z } from '7zip-bin-full'
+import {
+  ZipReader,
+  ZipWriter,
+  Uint8ArrayReader,
+  Uint8ArrayWriter,
+} from '@zip.js/zip.js'
 import {
   existsSync,
   mkdirSync,
@@ -21,6 +29,7 @@ import {
   getBackupConfigurationStatus,
   getBackupStatus,
   previewEncryptedBackupArchive,
+  previewPasswordProtectedZipArchive,
   recoverEncryptedBackupArchive,
   requestUsbArchiveCopy,
   verifyEncryptedBackupArchive,
@@ -119,7 +128,7 @@ test('waits for Windows host confirmation before accepting an external USB copy'
   }
 })
 
-test('creates a consistent encrypted PostgreSQL JSONL export and verifies its archive digest', async () => {
+test('creates a password-protected standard ZIP PostgreSQL export and verifies its contents', async () => {
   const statements = []
   let released = false
   const client = {
@@ -150,20 +159,29 @@ test('creates a consistent encrypted PostgreSQL JSONL export and verifies its ar
   })
 
   const archive = Buffer.from(result.archiveBase64, 'base64')
-  const manifest = verifyEncryptedBackupArchive(archive, BACKUP_PASSWORD)
-  const exportManifest = JSON.parse(
-    Buffer.from(
-      manifest.entries.find(entry => entry.name === 'postgres-export-manifest.json').data,
-      'base64'
-    ).toString('utf8')
-  )
-  const tableEntry = manifest.entries.find(entry => entry.name === exportManifest.tables[0].entry)
-  const tableLines = Buffer.from(tableEntry.data, 'base64').toString('utf8').trim().split('\n')
-  const preview = previewEncryptedBackupArchive(archive, BACKUP_PASSWORD)
+  const zipReader = new ZipReader(new Uint8ArrayReader(archive))
+  const zipEntries = await zipReader.getEntries()
+  const entryNames = zipEntries.map(entry => entry.filename)
+  assert.ok(zipEntries.every(entry => entry.encrypted))
+  const manifestBytes = await zipEntries
+    .find(entry => entry.filename === 'postgres-export-manifest.json')
+    .getData(new Uint8ArrayWriter(), { password: BACKUP_PASSWORD })
+  const exportManifest = JSON.parse(Buffer.from(manifestBytes).toString('utf8'))
+  const tableBytes = await zipEntries
+    .find(entry => entry.filename === exportManifest.tables[0].entry)
+    .getData(new Uint8ArrayWriter(), { password: BACKUP_PASSWORD })
+  const tableLines = Buffer.from(tableBytes).toString('utf8').trim().split('\n')
+  const preview = await previewPasswordProtectedZipArchive(archive, BACKUP_PASSWORD)
+  await zipReader.close()
 
-  assert.match(result.filename, /^controltower-backup-20260102T030405Z-[0-9]+\.ctbak$/)
+  assert.equal(archive.subarray(0, 4).toString('hex'), '504b0304')
+  assert.match(result.filename, /^controltower-backup-20260102T030405Z-[0-9]+\.zip$/)
   assert.equal(result.sizeBytes, archive.length)
   assert.equal(result.sha256, createHash('sha256').update(archive).digest('hex'))
+  assert.deepEqual(entryNames, [
+    'postgres-export-manifest.json',
+    'postgres/table-000001.jsonl',
+  ])
   assert.deepEqual(exportManifest.tables, [
     { schema: 'public', table: 'requests', entry: 'postgres/table-000001.jsonl', rowCount: 1 },
   ])
@@ -173,6 +191,34 @@ test('creates a consistent encrypted PostgreSQL JSONL export and verifies its ar
     preview.entries.find(entry => entry.name === exportManifest.tables[0].entry).preview,
     /12345678901234567890/
   )
+  await assert.rejects(
+    previewPasswordProtectedZipArchive(archive, 'Wrong!ControlTower-Backup-2026'),
+    /password is incorrect or the ZIP archive is damaged/
+  )
+  const plainZipWriter = new ZipWriter(new Uint8ArrayWriter())
+  await plainZipWriter.add(
+    'unprotected.json',
+    new Uint8ArrayReader(Buffer.from('{"not":"encrypted"}'))
+  )
+  const unencryptedArchive = Buffer.from(await plainZipWriter.close())
+  await assert.rejects(
+    previewPasswordProtectedZipArchive(unencryptedArchive, BACKUP_PASSWORD),
+    /password is incorrect or the ZIP archive is damaged/
+  )
+
+  const root = mkdtempSync(path.join(tmpdir(), 'controltower-zip-compatibility-'))
+  try {
+    const archivePath = path.join(root, result.filename)
+    writeFileSync(archivePath, archive)
+    const compatibility = spawnSync(path7z, ['t', `-p${BACKUP_PASSWORD}`, archivePath], {
+      encoding: 'utf8',
+      timeout: 15_000,
+      windowsHide: true,
+    })
+    assert.equal(compatibility.status, 0, compatibility.stderr || compatibility.stdout)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
   assert.ok(statements.some(statement => statement.sql === 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'))
   assert.ok(statements.some(statement => statement.sql === 'ROLLBACK'))
   assert.equal(released, true)
