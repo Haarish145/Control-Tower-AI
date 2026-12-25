@@ -38,8 +38,6 @@ button:focus-visible {
 
 @media (min-width: 701px) {
   #root {
-    width: 111.111%;
-    min-height: 111.111vh;
     zoom: 0.9;
   }
 }
