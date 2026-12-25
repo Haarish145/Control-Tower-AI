@@ -45,6 +45,13 @@ test('distinguishes no removable device from an unavailable Windows monitor', as
   assert.equal(result.status, 'NOT_CONNECTED')
   assert.deepEqual(result.devices, [])
 
+  const unconfiguredHost = await getUsbDeviceStatus({
+    platform: 'linux',
+    now: fixedNow,
+  })
+  assert.equal(unconfiguredHost.status, 'UNAVAILABLE')
+  assert.match(unconfiguredHost.detail, /local USB companion/)
+
   const missingHostReport = await getUsbDeviceStatus({
     platform: 'linux',
     now: fixedNow,
@@ -56,7 +63,7 @@ test('distinguishes no removable device from an unavailable Windows monitor', as
     },
   })
   assert.equal(missingHostReport.status, 'UNAVAILABLE')
-  assert.match(missingHostReport.detail, /npm run usb:monitor/)
+  assert.match(missingHostReport.detail, /host reporter and report path/)
 })
 
 test('uses the fresh Windows host report for Linux-container device status', async () => {

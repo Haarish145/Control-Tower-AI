@@ -70,7 +70,7 @@ function getLinuxHostStatus({
   const checkedAt = now.toISOString()
   if (!statusFile) {
     return unavailableHostStatus(
-      'Windows host USB monitor is not configured. Start npm run usb:monitor on the host.',
+      'No Windows host USB status report is configured. A hosted backend cannot see USB drives attached to your PC; use the local USB companion for PC-side detection.',
       checkedAt
     )
   }
@@ -81,7 +81,7 @@ function getLinuxHostStatus({
   } catch (error) {
     if (error.code === 'ENOENT') {
       return unavailableHostStatus(
-        'Windows host USB monitor report is missing. Start npm run usb:monitor on the host.',
+        'The configured Windows host USB status report is missing. Check the host reporter and report path.',
         checkedAt
       )
     }
@@ -105,7 +105,7 @@ function getLinuxHostStatus({
       error.message
     )
     return unavailableHostStatus(
-      'Windows host USB monitor report is invalid. Restart npm run usb:monitor.',
+      'Windows host USB status report is invalid. Restart the host reporter.',
       checkedAt
     )
   }
@@ -132,7 +132,7 @@ function getLinuxHostStatus({
     age < -MAX_FUTURE_SKEW_MS
   ) {
     return unavailableHostStatus(
-      'Windows host USB monitor report is stale. Restart npm run usb:monitor.',
+      'Windows host USB status report is stale. Restart the host reporter.',
       checkedAt
     )
   }

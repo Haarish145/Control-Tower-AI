@@ -290,6 +290,23 @@ point-in-time recovery configuration check; the local Windows USB monitor is
 not available to the Render Linux service. Free Render ephemeral filesystems
 are not a backup destination.
 
+To display USB presence from the Administrator's own PC while using the hosted
+dashboard, run the optional read-only Windows companion locally. From the
+backend folder, allow only the exact dashboard origin and start it:
+
+```powershell
+Set-Location backend\cap-service-phase20-race-resistant
+$env:CONTROLTOWER_USB_COMPANION_ALLOWED_ORIGINS = "https://<exact-dashboard-origin>"
+npm run usb:companion
+```
+
+The companion binds only to `127.0.0.1:4317`, accepts read-only status requests
+from the configured origin, and reports drive letter and capacity to the
+browser. It does not upload USB status to the CAP API or create backup files.
+Keep its terminal open while using the dashboard; allow the browser's local
+network prompt if shown. Local USB presence is not USB backup verification:
+hosted-mode backup creation and USB archive writes remain unavailable.
+
 Before calling the hosted demo verified, run the backend and frontend tests,
 deploy the services, then exercise login, each role boundary, policy and
 approval flows, simulator replay rejection, audit-chain verification, and

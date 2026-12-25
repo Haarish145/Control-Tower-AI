@@ -14,6 +14,7 @@ import {
 } from './operation-result.js'
 import { createReceiptAuditSummary } from './receipt-audit-summary.js'
 import { isLocalDevelopmentMode } from './environment.js'
+import { getUsbCompanionStatus } from './usb-companion.js'
 import './App.css'
 
 const API_URL = '/odata/v4/control-tower/getSecurityDashboard()'
@@ -3516,8 +3517,35 @@ function BackupRecoveryPage({
   const [backupRunning, setBackupRunning] = useState(false)
   const [backupMessage, setBackupMessage] = useState('')
   const [backupError, setBackupError] = useState('')
+  const [companionDevice, setCompanionDevice] = useState(null)
   const checks = backupData?.checks ?? []
   const backupAvailable = backupData?.available === true
+  const backendDetectionKnown = ['CONNECTED', 'NOT_CONNECTED'].includes(
+    usbDevice?.status
+  )
+
+  useEffect(() => {
+    if (backendDetectionKnown) return undefined
+
+    let cancelled = false
+    let timer
+    const refreshCompanionStatus = async () => {
+      const status = await getUsbCompanionStatus()
+      if (cancelled) return
+      setCompanionDevice(status)
+      timer = window.setTimeout(refreshCompanionStatus, 15000)
+    }
+
+    refreshCompanionStatus()
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [backendDetectionKnown])
+
+  const displayedUsbDevice = backendDetectionKnown
+    ? usbDevice
+    : companionDevice ?? usbDevice
 
   const backupChecks = checks
 
@@ -3693,18 +3721,20 @@ function BackupRecoveryPage({
         <article className="panel backup-status-card">
           <div className="panel-heading">
             <div>
-              <h3>{usbDevice?.status === 'UNVERIFIED' ? 'USB device status' : 'External USB drive'}</h3>
+              <h3>{displayedUsbDevice?.status === 'UNVERIFIED' ? 'USB device status' : 'External USB drive'}</h3>
               <p>
-                {usbDevice?.detectionSource === 'WINDOWS_HOST'
+                {displayedUsbDevice?.detectionSource === 'LOCAL_COMPANION'
+                  ? 'Read-only detection on this PC via the local companion'
+                  : displayedUsbDevice?.detectionSource === 'WINDOWS_HOST'
                   ? 'Live removable-drive detection reported by the Windows host'
-                  : usbDevice?.status === 'UNVERIFIED'
+                  : displayedUsbDevice?.status === 'UNVERIFIED'
                   ? 'Physical USB connection and ejection cannot be checked in Docker'
                   : 'Live removable-drive detection on the backend host'}
               </p>
             </div>
             <Usb size={20} />
           </div>
-          <UsbDeviceStatus device={usbDevice} />
+          <UsbDeviceStatus device={displayedUsbDevice} />
           <div className="usb-backup-verification">
             <strong>USB backup verification</strong>
             <BackupStatus
