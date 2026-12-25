@@ -1446,7 +1446,7 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
   })
   const requestIsComplete = agentID.trim()
     && activeAgents.some(agent => agent.ID === agentID)
-    && actionType
+    && actionType.trim()
     && Number.isFinite(Number(amount))
     && Number(amount) > 0
     && /^[A-Z]{3}$/.test(currency.trim())
@@ -1563,6 +1563,7 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
   const submitRequest = async () => {
     setRunning(true)
     setResult(null)
+    let createdRequestID = ''
     try {
       const createResponse = await fetch('/odata/v4/control-tower/Requests', {
         method: 'POST',
@@ -1573,7 +1574,7 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
         },
         body: JSON.stringify({
           agent_ID: agentID,
-          actionType,
+          actionType: actionType.trim().toUpperCase(),
           payload: JSON.stringify({ purpose }),
           amount,
           currency,
@@ -1583,6 +1584,12 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
       if (!createResponse.ok || !created.ID) {
         throw new Error(created.error?.message || `Request creation failed with HTTP ${createResponse.status}`)
       }
+      createdRequestID = created.ID
+      setAgentID('')
+      setActionType('')
+      setAmount('')
+      setCurrency('')
+      setPurpose('')
 
       const executeAction = async (action, body) => {
         const response = await fetch(`/odata/v4/control-tower/${action}`, {
@@ -1613,7 +1620,12 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
       setResult({
         status: 0,
         ok: false,
-        body: { error: { message: error.message } },
+        body: {
+          error: { message: error.message },
+          ...(createdRequestID
+            ? { requestID: createdRequestID, persisted: true }
+            : {}),
+        },
       })
     } finally {
       setRunning(false)
@@ -1768,10 +1780,14 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
             {agentCatalog.error && <span className="operation-error" role="alert">{agentCatalog.error}</span>}
             <label>
               Action type
-              <select required value={actionType} onChange={(event) => setActionType(event.target.value)}>
-                <option value="">Select an action type</option>
-                <option value="PURCHASE">PURCHASE</option>
-              </select>
+              <input
+                type="text"
+                required
+                maxLength={60}
+                value={actionType}
+                onChange={(event) => setActionType(event.target.value)}
+                placeholder="Type an action type (e.g. PURCHASE)"
+              />
             </label>
             <label>
               Amount
