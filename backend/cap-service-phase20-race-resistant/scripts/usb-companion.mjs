@@ -1,10 +1,14 @@
 import { createUsbCompanionServer, parseUsbCompanionAllowedOrigins } from '../srv/lib/usb-companion-server.js'
 
 const port = 4317
+const originArgumentIndex = process.argv.indexOf('--origin')
+const originArgument = originArgumentIndex >= 0
+  ? process.argv[originArgumentIndex + 1]
+  : undefined
 
 try {
   const allowedOrigins = parseUsbCompanionAllowedOrigins(
-    process.env.CONTROLTOWER_USB_COMPANION_ALLOWED_ORIGINS
+    originArgument ?? process.env.CONTROLTOWER_USB_COMPANION_ALLOWED_ORIGINS
   )
   const server = createUsbCompanionServer({ allowedOrigins })
 

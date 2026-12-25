@@ -66,6 +66,7 @@
     "test:security": "npm run test:concurrency && npm run test:replay",
     "test:usb-monitor": "node --test test/usb-device-monitor.test.mjs test/usb-companion-server.test.mjs",
     "usb:companion": "node scripts/usb-companion.mjs",
+    "usb:companion:install": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install-usb-companion-autostart.ps1",
     "test:usb-dashboard-live": "node --test test/usb-dashboard-live.test.mjs",
     "test:approval-assignment": "node --test test/approval-assignment.test.mjs",
     "test:btp-config": "node --test test/btp-configuration.test.mjs",

@@ -291,19 +291,29 @@ not available to the Render Linux service. Free Render ephemeral filesystems
 are not a backup destination.
 
 To display USB presence from the Administrator's own PC while using the hosted
-dashboard, run the optional read-only Windows companion locally. From the
-backend folder, allow only the exact dashboard origin and start it:
+dashboard, use the optional read-only Windows companion locally. To install it
+to start automatically at Windows sign-in, run this once from the backend
+folder:
 
 ```powershell
 Set-Location backend\cap-service-phase20-race-resistant
-$env:CONTROLTOWER_USB_COMPANION_ALLOWED_ORIGINS = "https://<exact-dashboard-origin>"
-npm run usb:companion
+npm run usb:companion:install
 ```
 
+The installer allows only `https://control-tower-ai-h14.vercel.app` by default.
+For another dashboard origin, pass its exact HTTPS origin:
+
+```powershell
+npm run usb:companion:install -- -DashboardOrigin "https://dashboard.example"
+```
+
+For manual startup instead, set
+`CONTROLTOWER_USB_COMPANION_ALLOWED_ORIGINS` to the exact HTTPS origin and run
+`npm run usb:companion`. Never use wildcards or include a path in the origin.
 The companion binds only to `127.0.0.1:4317`, accepts read-only status requests
 from the configured origin, and reports drive letter and capacity to the
 browser. It does not upload USB status to the CAP API or create backup files.
-Keep its terminal open while using the dashboard; allow the browser's local
+The installed task runs as the current Windows user; allow the browser's local
 network prompt if shown. Local USB presence is not USB backup verification:
 hosted-mode backup creation and USB archive writes remain unavailable.
 
