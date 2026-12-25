@@ -2664,6 +2664,15 @@ function DemoAgentSetupPage({ authCredentials }) {
       if (!value.setupID || value.status !== 'DRAFT') {
         throw new Error('Limit setup returned an incomplete result')
       }
+      setCurrency('')
+      setRanges({
+        allowFrom: '',
+        allowTo: '',
+        approvalFrom: '',
+        approvalTo: '',
+        denyFrom: '',
+        denyTo: '',
+      })
       setSelectedSetupID(value.setupID)
       setMessage('Demo limits saved. Select this setup in Hosted demo agent and provision it when ready.')
       setupCatalog.refresh()
