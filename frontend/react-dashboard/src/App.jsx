@@ -14,7 +14,11 @@ import {
 } from './operation-result.js'
 import { createReceiptAuditSummary } from './receipt-audit-summary.js'
 import { isLocalDevelopmentMode } from './environment.js'
-import { getUsbCompanionStatus } from './usb-companion.js'
+import {
+  getUsbCompanionBackupStatus,
+  getUsbCompanionStatus,
+  sendHostedBackupToCompanion,
+} from './usb-companion.js'
 import './App.css'
 
 const API_URL = '/odata/v4/control-tower/getSecurityDashboard()'
@@ -3518,6 +3522,9 @@ function BackupRecoveryPage({
   const [backupMessage, setBackupMessage] = useState('')
   const [backupError, setBackupError] = useState('')
   const [companionDevice, setCompanionDevice] = useState(null)
+  const [companionBackupStatus, setCompanionBackupStatus] = useState(null)
+  const [selectedUsbDrive, setSelectedUsbDrive] = useState('')
+  const hostedMode = Boolean(backupData?.providerRecovery)
   const checks = backupData?.checks ?? []
   const backupAvailable = backupData?.available === true
   const backendDetectionKnown = ['CONNECTED', 'NOT_CONNECTED'].includes(
@@ -3525,14 +3532,16 @@ function BackupRecoveryPage({
   )
 
   useEffect(() => {
-    if (backendDetectionKnown) return undefined
-
     let cancelled = false
     let timer
     const refreshCompanionStatus = async () => {
-      const status = await getUsbCompanionStatus()
+      const [status, backupStatus] = await Promise.all([
+        getUsbCompanionStatus(),
+        getUsbCompanionBackupStatus(),
+      ])
       if (cancelled) return
       setCompanionDevice(status)
+      setCompanionBackupStatus(backupStatus)
       timer = window.setTimeout(refreshCompanionStatus, 15000)
     }
 
@@ -3541,25 +3550,41 @@ function BackupRecoveryPage({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [backendDetectionKnown])
+  }, [])
 
   const displayedUsbDevice = backendDetectionKnown
     ? usbDevice
     : companionDevice ?? usbDevice
 
-  const backupChecks = checks
+  const backupChecks = hostedMode
+    ? [
+        ...checks,
+        ...(companionBackupStatus
+          ? [
+              {
+                name: 'LOCAL_ENCRYPTED_ARCHIVE',
+                ...companionBackupStatus.localArchive,
+              },
+              {
+                name: 'USB_BACKUP',
+                ...companionBackupStatus.usbArchive,
+              },
+            ]
+          : []),
+      ]
+    : checks
 
   const snapshotChecks = backupChecks.filter(
     check => check.name.startsWith('BACKUP_')
   )
 
-  const archiveCheck = backupChecks.find(
-    check => check.name === 'LOCAL_ENCRYPTED_ARCHIVE'
-  )
+  const archiveCheck = hostedMode
+    ? companionBackupStatus?.localArchive
+    : backupChecks.find(check => check.name === 'LOCAL_ENCRYPTED_ARCHIVE')
 
-  const usbCheck = backupChecks.find(
-    check => check.name === 'USB_BACKUP'
-  )
+  const usbCheck = hostedMode
+    ? companionBackupStatus?.usbArchive
+    : backupChecks.find(check => check.name === 'USB_BACKUP')
 
   const taskCheck = backupChecks.find(
     check => check.name === 'SCHEDULED_TASK'
@@ -3577,6 +3602,59 @@ function BackupRecoveryPage({
     setBackupMessage('')
     setBackupError('')
     try {
+      if (hostedMode) {
+        const drives = companionDevice?.status === 'CONNECTED'
+          ? companionDevice.devices
+          : []
+        if (drives.length === 0) {
+          throw new Error('Connect an external USB drive and wait for the local companion to detect it.')
+        }
+        const selectedDrive = drives.some(device => device.drive === selectedUsbDrive)
+          ? selectedUsbDrive
+          : drives.length === 1
+            ? drives[0].drive
+            : ''
+        if (!selectedDrive) {
+          throw new Error('Select which connected USB drive should receive the backup.')
+        }
+        const exportResponse = await fetch('/odata/v4/control-tower/createHostedBackupExport', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...await getRequestAuthHeaders(authCredentials, 'POST'),
+          },
+          body: JSON.stringify({}),
+        })
+        const exportPayload = await exportResponse.json()
+        if (!exportResponse.ok) {
+          throw new Error(exportPayload.error?.message || `Hosted export failed with HTTP ${exportResponse.status}`)
+        }
+        const exportResult = exportPayload.value ?? exportPayload
+        const localResult = await sendHostedBackupToCompanion({
+          archiveBase64: exportResult.archiveBase64,
+          filename: exportResult.filename,
+          sha256: exportResult.sha256,
+          usbDrive: selectedDrive,
+        })
+        setCompanionBackupStatus(localResult)
+        setBackupMessage(
+          `${localResult.overallStatus} (${localResult.filename}): Downloads copy ${
+            localResult.localArchive.status === 'PASS'
+              ? `verified at ${localResult.localArchive.path}`
+              : localResult.localArchive.detail
+          }; USB copy ${
+            localResult.usbArchive.status === 'PASS'
+              ? `verified at ${localResult.usbArchive.path}`
+              : localResult.usbArchive.detail
+          }`
+        )
+        if (localResult.statusReportError) {
+          setBackupError(localResult.statusReportError)
+        }
+        return
+      }
+
       const response = await fetch('/odata/v4/control-tower/createVerifiedBackups', {
         method: 'POST',
         headers: {
@@ -3644,7 +3722,11 @@ function BackupRecoveryPage({
           {isAdministrator && (
             <button
               type="button"
-              disabled={backupRunning || !backupData?.configured}
+              disabled={
+                backupRunning ||
+                !backupData?.configured ||
+                (hostedMode && companionDevice?.status !== 'CONNECTED')
+              }
               onClick={createBackup}
             >
               <Database size={16} />
@@ -3714,7 +3796,9 @@ function BackupRecoveryPage({
           </div>
           <BackupStatus
             check={archiveCheck}
-            missingMessage="No verified local archive yet. Configure backend backup settings, then run a backup."
+            missingMessage={hostedMode
+              ? 'No hosted archive has been copied to this Windows user’s Downloads folder yet.'
+              : 'No verified local archive yet. Configure backend backup settings, then run a backup.'}
           />
         </article>
 
@@ -3735,6 +3819,24 @@ function BackupRecoveryPage({
             <Usb size={20} />
           </div>
           <UsbDeviceStatus device={displayedUsbDevice} />
+          {hostedMode && companionDevice?.status === 'CONNECTED' && companionDevice.devices.length > 1 && (
+            <label className="usb-drive-select">
+              USB destination
+              <select
+                value={selectedUsbDrive}
+                onChange={event => setSelectedUsbDrive(event.target.value)}
+              >
+                <option value="">Select a connected drive</option>
+                {companionDevice.devices.map(device => (
+                  <option value={device.drive} key={device.drive}>
+                    {device.drive} ({device.freeBytes === null
+                      ? 'free space unknown'
+                      : `${(device.freeBytes / (1024 ** 3)).toFixed(1)} GB free`})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="usb-backup-verification">
             <strong>USB backup verification</strong>
             <BackupStatus
@@ -3823,7 +3925,13 @@ function BackupRecoveryPage({
         </div>
 
         <div className="backup-report-footer">
-          <span><Clock3 size={14} /> Latest backup: {formatDate(backupData?.generatedAt)}</span>
+          <span>
+            <Clock3 size={14} /> Latest backup: {formatDate(
+              hostedMode
+                ? companionBackupStatus?.generatedAt
+                : backupData?.generatedAt
+            )}
+          </span>
           <span>{passed} passed / {failed} failed</span>
         </div>
       </section>
@@ -3833,12 +3941,9 @@ function BackupRecoveryPage({
         <div>
           <strong>Recovery verification boundary</strong>
           <p>
-            Each archive is password-protected using scrypt-derived AES-256-GCM
-            encryption and verified by decrypting it in memory and checking every
-            entry hash. Use the recovery command with the same password to extract
-            verified files. Retention removes only ControlTower-generated archives
-            older than the configured period. Backups are manual only; no
-            scheduled task is created.
+            {hostedMode
+              ? 'Hosted exports contain a consistent PostgreSQL application and audit snapshot encrypted with scrypt-derived AES-256-GCM. The Windows companion verifies the archive SHA-256 after writing it to this user’s Downloads folder and the selected USB drive. Neon point-in-time recovery remains the database restore mechanism; the exported archive is an encrypted snapshot, not an automatic restore package.'
+              : 'Each archive is password-protected using scrypt-derived AES-256-GCM encryption and verified by decrypting it in memory and checking every entry hash. Use the recovery command with the same password to extract verified files. Retention removes only ControlTower-generated archives older than the configured period. Backups are manual only; no scheduled task is created.'}
           </p>
         </div>
       </div>
@@ -3912,12 +4017,12 @@ function BackupStatus({ check, missingMessage }) {
     )
   }
 
-  if (check.status === 'NOT_CONFIGURED') {
+  if (['NOT_CONFIGURED', 'NOT_RUN', 'READY'].includes(check.status)) {
     return (
       <div className="backup-status-result unavailable">
         <Clock3 size={19} />
         <div>
-          <strong>Manual only</strong>
+          <strong>{check.status === 'READY' ? 'Ready' : check.status === 'NOT_RUN' ? 'Not run' : 'Not configured'}</strong>
           <span>{check.detail}</span>
         </div>
       </div>

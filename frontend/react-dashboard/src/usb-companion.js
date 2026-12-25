@@ -1,4 +1,6 @@
 export const USB_COMPANION_URL = 'http://127.0.0.1:4317/v1/usb/status'
+export const USB_COMPANION_BACKUP_STATUS_URL = 'http://127.0.0.1:4317/v1/backups/status'
+export const USB_COMPANION_BACKUP_URL = 'http://127.0.0.1:4317/v1/backups'
 
 const unavailableStatus = detail => ({
   status: 'UNAVAILABLE',
@@ -76,4 +78,98 @@ export async function getUsbCompanionStatus(
     checkedAt: checkedAt.toISOString(),
     detectionSource: 'LOCAL_COMPANION',
   }
+}
+
+export async function getUsbCompanionBackupStatus(
+  fetchImpl = globalThis.fetch,
+  url = USB_COMPANION_BACKUP_STATUS_URL
+) {
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      mode: 'cors',
+    })
+    if (!response.ok) return null
+    const payload = await response.json()
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      !['PASS', 'PARTIAL', 'FAIL'].includes(payload.overallStatus) ||
+      typeof payload.filename !== 'string' ||
+      !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(payload.filename) ||
+      !['PASS', 'FAIL'].includes(payload.localArchive?.status) ||
+      !['PASS', 'FAIL'].includes(payload.usbArchive?.status)
+    ) {
+      return null
+    }
+    return payload
+  } catch {
+    return null
+  }
+}
+
+export async function sendHostedBackupToCompanion({
+  archiveBase64,
+  filename,
+  sha256,
+  usbDrive,
+  fetchImpl = globalThis.fetch,
+  url = USB_COMPANION_BACKUP_URL,
+}) {
+  if (
+    typeof archiveBase64 !== 'string' ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(archiveBase64) ||
+    !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(filename) ||
+    !/^[a-f0-9]{64}$/.test(sha256) ||
+    !/^[A-Z]:$/.test(usbDrive)
+  ) {
+    throw new Error('Hosted backup export returned invalid transfer metadata.')
+  }
+
+  let binary
+  try {
+    binary = atob(archiveBase64)
+  } catch {
+    throw new Error('Hosted backup archive was not valid Base64.')
+  }
+  const archive = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) {
+    archive[index] = binary.charCodeAt(index)
+  }
+
+  const response = await fetchImpl(url, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/octet-stream',
+      'X-ControlTower-Filename': filename,
+      'X-ControlTower-SHA256': sha256,
+      'X-ControlTower-USB-Drive': usbDrive,
+    },
+    body: archive,
+    cache: 'no-store',
+    mode: 'cors',
+  })
+  let payload
+  try {
+    payload = await response.json()
+  } catch {
+    throw new Error('Local backup companion returned an invalid response.')
+  }
+  if (!response.ok) {
+    throw new Error(payload?.detail || `Local backup copy failed with HTTP ${response.status}.`)
+  }
+  if (
+    !payload ||
+    !['PASS', 'PARTIAL', 'FAIL'].includes(payload.overallStatus) ||
+    payload.filename !== filename ||
+    payload.sha256 !== sha256 ||
+    !['PASS', 'FAIL'].includes(payload.localArchive?.status) ||
+    !['PASS', 'FAIL'].includes(payload.usbArchive?.status)
+  ) {
+    throw new Error('Local backup companion returned an invalid copy report.')
+  }
+  return payload
 }

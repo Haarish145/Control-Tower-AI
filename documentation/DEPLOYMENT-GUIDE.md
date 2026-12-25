@@ -284,16 +284,28 @@ The Vercel rewrites currently target
 Hosted simulator replay protection, audit checkpoint chains, security-monitor
 reports, alert state, and alert history use PostgreSQL. The simulator still
 does not call an SAP system: real ABAP/RAP connectivity and contracts remain
-unverified. The local Windows/USB encrypted-backup workflow is disabled in
-hosted mode. In hosted mode, the fifth dashboard source is the live Neon
-point-in-time recovery configuration check; the local Windows USB monitor is
-not available to the Render Linux service. Free Render ephemeral filesystems
-are not a backup destination.
+unverified. Render runs Linux and cannot directly access a Windows user's
+Downloads folder or USB drive. Hosted manual export therefore snapshots the
+current PostgreSQL schema in a repeatable-read transaction, encrypts it with
+the configured `CONTROLTOWER_BACKUP_PASSWORD`, and transfers only the encrypted
+archive from the Administrator's browser to that user's local companion. The
+export is limited to 25 MB of database/snapshot data and a 50 MB encrypted
+archive to bound hosted-service and browser memory use. It excludes Render
+environment variables and credentials. Neon
+point-in-time recovery remains the database restore mechanism; the exported
+archive is an additional encrypted snapshot, not an automatic database restore.
+
+Set `CONTROLTOWER_BACKUP_PASSWORD` as a private Render environment variable
+before enabling hosted exports. Use at least 16 characters, store it in a
+password manager separate from both backup copies, and never commit or paste it.
+If it is missing, the hosted export action remains unavailable.
 
 To display USB presence from the Administrator's own PC while using the hosted
-dashboard, use the optional read-only Windows companion locally. To install it
+dashboard, use the optional Windows companion locally. To install it
 to start automatically at Windows sign-in, run this once from the backend
-folder:
+folder while signed in as the Windows user who will use the dashboard. Each
+Windows account should install its own task; its backup copy goes to that
+account's Downloads folder.
 
 ```powershell
 Set-Location backend\cap-service-phase20-race-resistant
@@ -310,12 +322,17 @@ npm run usb:companion:install -- -DashboardOrigin "https://dashboard.example"
 For manual startup instead, set
 `CONTROLTOWER_USB_COMPANION_ALLOWED_ORIGINS` to the exact HTTPS origin and run
 `npm run usb:companion`. Never use wildcards or include a path in the origin.
-The companion binds only to `127.0.0.1:4317`, accepts read-only status requests
-from the configured origin, and reports drive letter and capacity to the
-browser. It does not upload USB status to the CAP API or create backup files.
-The installed task runs as the current Windows user; allow the browser's local
-network prompt if shown. Local USB presence is not USB backup verification:
-hosted-mode backup creation and USB archive writes remain unavailable.
+The companion binds only to `127.0.0.1:4317` and accepts requests only from that
+configured dashboard origin. It reports drive letter and capacity locally; USB
+status is not uploaded to the CAP API. For Administrator-triggered hosted
+exports, it accepts only a bounded encrypted archive with a strict ControlTower
+filename and matching SHA-256, then writes verified copies to the current
+Windows user's actual Downloads folder under `CONTROLTOWER-BACKUPS` and to the
+selected removable drive under the same folder. It cannot write arbitrary paths
+or overwrite existing archive files. The saved result separately reports
+Downloads and USB verification, including partial failure. The installed task
+runs as the current Windows user; allow the browser's local network prompt if
+shown. Keep the companion running and the USB connected for the entire transfer.
 
 Before calling the hosted demo verified, run the backend and frontend tests,
 deploy the services, then exercise login, each role boundary, policy and

@@ -20,6 +20,7 @@ import {
 import { runSecurityMonitor } from './lib/security-monitor-service.js';
 import {
     BackupServiceError,
+    createHostedBackupExport,
     createVerifiedBackups
 } from './lib/backup-service.js';
 import {
@@ -3378,6 +3379,20 @@ if (authorizationType === 'MANAGER_APPROVED') {
                     usbArchive: result.usbArchive || '',
                     checks: JSON.stringify(result.checks)
                 };
+            } catch (error) {
+                if (error instanceof BackupServiceError) {
+                    return req.reject(error.status, error.message);
+                }
+                throw error;
+            }
+        });
+
+        this.on('createHostedBackupExport', async (req) => {
+            if (!userIsAdmin(req.user)) {
+                return req.reject(403, 'Administrator role required');
+            }
+            try {
+                return await createHostedBackupExport();
             } catch (error) {
                 if (error instanceof BackupServiceError) {
                     return req.reject(error.status, error.message);

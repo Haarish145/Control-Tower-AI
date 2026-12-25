@@ -1,8 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import {
   createUsbCompanionServer,
   parseUsbCompanionAllowedOrigins,
+  writeVerifiedBackupCopies,
 } from '../srv/lib/usb-companion-server.js'
 
 const dashboardOrigin = 'https://controltower.example'
@@ -44,7 +49,7 @@ test('requires exact secure dashboard origins in the companion allowlist', () =>
   )
 })
 
-test('serves read-only device status only to an allowed origin on loopback', async () => {
+test('serves device status only to an allowed origin on loopback', async () => {
   const server = createUsbCompanionServer({
     allowedOrigins: new Set([dashboardOrigin]),
     readStatus: async () => connectedStatus,
@@ -107,5 +112,175 @@ test('answers an allowlisted private-network preflight without enabling writes',
       },
     })
     assert.equal(deniedMethod.status, 405)
+  })
+})
+
+test('writes and verifies separate Downloads and selected USB archive copies', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'controltower-companion-backup-'))
+  const downloads = path.join(root, 'Downloads')
+  const usbDirectory = path.join(root, 'USB')
+  const archive = Buffer.from('encrypted archive fixture')
+  const filename = 'controltower-backup-20260102T030405Z-123.ctbak'
+  const sha256 = createHash('sha256').update(archive).digest('hex')
+
+  try {
+    const report = await writeVerifiedBackupCopies({
+      filename,
+      archive,
+      sha256,
+      usbDrive: 'E:',
+      getDownloadsDirectory: async () => downloads,
+      getUsbBackupDirectory: () => usbDirectory,
+      readStatus: async () => connectedStatus,
+      now: () => new Date('2026-01-02T03:04:05.000Z'),
+    })
+    const localPath = path.join(downloads, 'CONTROLTOWER-BACKUPS', filename)
+    const usbPath = path.join(usbDirectory, filename)
+
+    assert.equal(report.overallStatus, 'PASS')
+    assert.equal(report.localArchive.status, 'PASS')
+    assert.equal(report.usbArchive.status, 'PASS')
+    assert.equal(createHash('sha256').update(readFileSync(localPath)).digest('hex'), sha256)
+    assert.equal(createHash('sha256').update(readFileSync(usbPath)).digest('hex'), sha256)
+    assert.ok(existsSync(path.join(downloads, 'CONTROLTOWER-BACKUPS', '.controltower-backup-status.json')))
+
+    const duplicate = await writeVerifiedBackupCopies({
+      filename,
+      archive,
+      sha256,
+      usbDrive: 'E:',
+      getDownloadsDirectory: async () => downloads,
+      getUsbBackupDirectory: () => usbDirectory,
+      readStatus: async () => connectedStatus,
+    })
+    assert.equal(duplicate.overallStatus, 'FAIL')
+    assert.equal(readFileSync(localPath).toString(), archive.toString())
+    assert.equal(readFileSync(usbPath).toString(), archive.toString())
+
+    await assert.rejects(
+      writeVerifiedBackupCopies({
+        filename: 'controltower-backup-20260102T030405Z-124.ctbak',
+        archive,
+        sha256: '0'.repeat(64),
+        usbDrive: 'E:',
+        getDownloadsDirectory: async () => downloads,
+        getUsbBackupDirectory: () => usbDirectory,
+        readStatus: async () => connectedStatus,
+      }),
+      /SHA-256 verification failed/
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('keeps the verified Downloads copy and reports a USB disconnect as partial', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'controltower-companion-disconnect-'))
+  const archive = Buffer.from('encrypted archive fixture')
+  const filename = 'controltower-backup-20260102T030405Z.ctbak'
+  const sha256 = createHash('sha256').update(archive).digest('hex')
+
+  try {
+    const report = await writeVerifiedBackupCopies({
+      filename,
+      archive,
+      sha256,
+      usbDrive: 'E:',
+      getDownloadsDirectory: async () => path.join(root, 'Downloads'),
+      getUsbBackupDirectory: () => path.join(root, 'USB'),
+      readStatus: async () => ({
+        ...connectedStatus,
+        status: 'NOT_CONNECTED',
+        devices: [],
+      }),
+    })
+    assert.equal(report.overallStatus, 'PARTIAL')
+    assert.equal(report.localArchive.status, 'PASS')
+    assert.equal(report.usbArchive.status, 'FAIL')
+    assert.match(report.usbArchive.detail, /no longer connected/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('accepts hosted archive transfer only from the allowed origin and validates its response', async () => {
+  const archive = Buffer.from('encrypted archive fixture')
+  const filename = 'controltower-backup-20260102T030405Z-123.ctbak'
+  const sha256 = createHash('sha256').update(archive).digest('hex')
+  let saveCalls = 0
+  const server = createUsbCompanionServer({
+    allowedOrigins: new Set([dashboardOrigin]),
+    readStatus: async () => connectedStatus,
+    readBackupStatus: async () => ({ available: false, overallStatus: 'NOT_RUN' }),
+    saveBackup: async options => {
+      saveCalls += 1
+      assert.equal(options.filename, filename)
+      assert.equal(options.sha256, sha256)
+      assert.deepEqual(options.archive, archive)
+      assert.equal(options.usbDrive, 'E:')
+      return {
+        generatedAt: '2026-01-02T03:04:05.000Z',
+        filename,
+        sha256,
+        overallStatus: 'PASS',
+        localArchive: { status: 'PASS' },
+        usbArchive: { status: 'PASS' },
+      }
+    },
+  })
+
+  await withServer(server, async url => {
+    const preflight = await fetch(`${url}/v1/backups`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: dashboardOrigin,
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Private-Network': 'true',
+      },
+    })
+    assert.equal(preflight.status, 204)
+    assert.match(preflight.headers.get('access-control-allow-headers'), /X-ControlTower-SHA256/)
+
+    const response = await fetch(`${url}/v1/backups`, {
+      method: 'POST',
+      headers: {
+        Origin: dashboardOrigin,
+        'Content-Type': 'application/octet-stream',
+        'X-ControlTower-Filename': filename,
+        'X-ControlTower-SHA256': sha256,
+        'X-ControlTower-USB-Drive': 'E:',
+      },
+      body: archive,
+    })
+    const payload = await response.json()
+    assert.equal(response.status, 200)
+    assert.equal(payload.overallStatus, 'PASS')
+
+    const invalidHeaders = await fetch(`${url}/v1/backups`, {
+      method: 'POST',
+      headers: {
+        Origin: dashboardOrigin,
+        'Content-Type': 'application/octet-stream',
+        'X-ControlTower-Filename': '..\\outside.ctbak',
+        'X-ControlTower-SHA256': sha256,
+        'X-ControlTower-USB-Drive': 'E:',
+      },
+      body: archive,
+    })
+    assert.equal(invalidHeaders.status, 400)
+
+    const denied = await fetch(`${url}/v1/backups`, {
+      method: 'POST',
+      headers: { Origin: 'https://untrusted.example' },
+      body: archive,
+    })
+    assert.equal(denied.status, 403)
+    assert.equal(saveCalls, 1)
+
+    const statusResponse = await fetch(`${url}/v1/backups/status`, {
+      headers: { Origin: dashboardOrigin },
+    })
+    assert.equal(statusResponse.status, 200)
+    assert.equal((await statusResponse.json()).overallStatus, 'NOT_RUN')
   })
 })

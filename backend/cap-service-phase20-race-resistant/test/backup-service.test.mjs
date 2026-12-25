@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import {
   existsSync,
@@ -15,6 +16,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
   BackupServiceError,
+  createHostedBackupExport,
   createVerifiedBackups,
   getBackupConfigurationStatus,
   getBackupStatus,
@@ -84,6 +86,7 @@ test('waits for Windows host confirmation before accepting an external USB copy'
       archive,
       env: { CONTROLTOWER_BACKUP_USB_REQUEST_DIRECTORY: requestDirectory },
     })
+
     let requestPath
     for (let attempt = 0; attempt < 100; attempt += 1) {
       requestPath = readdirSync(requestDirectory)
@@ -113,6 +116,106 @@ test('waits for Windows host confirmation before accepting an external USB copy'
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('creates a consistent encrypted PostgreSQL JSONL export and verifies its archive digest', async () => {
+  const statements = []
+  let released = false
+  const client = {
+    async query(sql, values) {
+      statements.push({ sql, values })
+      if (sql.startsWith('SELECT n.nspname AS table_schema')) {
+        return { rows: [{ table_schema: 'public', table_name: 'requests' }] }
+      }
+      if (sql.startsWith('SELECT COALESCE(SUM(pg_total_relation_size')) {
+        return { rows: [{ total_bytes: '1200' }] }
+      }
+      if (sql.includes('to_jsonb(source)')) {
+        return values[1] === 0
+          ? { rows: [{ row_json: '{"id":7,"amount":12345678901234567890}' }] }
+          : { rows: [] }
+      }
+      return { rows: [] }
+    },
+    release() {
+      released = true
+    },
+  }
+  const result = await createHostedBackupExport({
+    env: { CONTROLTOWER_BACKUP_PASSWORD: BACKUP_PASSWORD },
+    now: () => new Date('2026-01-02T03:04:05.000Z'),
+    pool: { connect: async () => client },
+    postgresMode: () => true,
+  })
+
+  const archive = Buffer.from(result.archiveBase64, 'base64')
+  const manifest = verifyEncryptedBackupArchive(archive, BACKUP_PASSWORD)
+  const exportManifest = JSON.parse(
+    Buffer.from(
+      manifest.entries.find(entry => entry.name === 'postgres-export-manifest.json').data,
+      'base64'
+    ).toString('utf8')
+  )
+  const tableEntry = manifest.entries.find(entry => entry.name === exportManifest.tables[0].entry)
+  const tableLines = Buffer.from(tableEntry.data, 'base64').toString('utf8').trim().split('\n')
+
+  assert.match(result.filename, /^controltower-backup-20260102T030405Z-[0-9]+\.ctbak$/)
+  assert.equal(result.sizeBytes, archive.length)
+  assert.equal(result.sha256, createHash('sha256').update(archive).digest('hex'))
+  assert.deepEqual(exportManifest.tables, [
+    { schema: 'public', table: 'requests', entry: 'postgres/table-000001.jsonl', rowCount: 1 },
+  ])
+  assert.equal(tableLines[0], '{"id":7,"amount":12345678901234567890}')
+  assert.ok(statements.some(statement => statement.sql === 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'))
+  assert.ok(statements.some(statement => statement.sql === 'ROLLBACK'))
+  assert.equal(released, true)
+})
+
+test('rejects hosted exports when PostgreSQL or an encryption password is unavailable', async () => {
+  await assert.rejects(
+    createHostedBackupExport({
+      env: { CONTROLTOWER_BACKUP_PASSWORD: BACKUP_PASSWORD },
+      pool: { connect: async () => { throw new Error('must not connect') } },
+      postgresMode: () => false,
+    }),
+    error => error instanceof BackupServiceError && error.status === 409
+  )
+  await assert.rejects(
+    createHostedBackupExport({
+      env: { CONTROLTOWER_BACKUP_PASSWORD: 'short' },
+      pool: { connect: async () => { throw new Error('must not connect') } },
+      postgresMode: () => true,
+    }),
+    error => error instanceof BackupServiceError && error.status === 503
+  )
+})
+
+test('rejects hosted exports above the PostgreSQL snapshot size limit', async () => {
+  let released = false
+  const client = {
+    async query(sql) {
+      if (sql.startsWith('SELECT n.nspname AS table_schema')) {
+        return { rows: [{ table_schema: 'public', table_name: 'requests' }] }
+      }
+      if (sql.startsWith('SELECT COALESCE(SUM(pg_total_relation_size')) {
+        return { rows: [{ total_bytes: String(26 * 1024 * 1024) }] }
+      }
+      return { rows: [] }
+    },
+    release() {
+      released = true
+    },
+  }
+
+  await assert.rejects(
+    createHostedBackupExport({
+      env: { CONTROLTOWER_BACKUP_PASSWORD: BACKUP_PASSWORD },
+      pool: { connect: async () => client },
+      postgresMode: () => true,
+    }),
+    error => error instanceof BackupServiceError && error.status === 413
+  )
+  assert.equal(released, true)
 })
 
 test('creates encrypted, integrity-verified local and USB archives from operational sources', async () => {

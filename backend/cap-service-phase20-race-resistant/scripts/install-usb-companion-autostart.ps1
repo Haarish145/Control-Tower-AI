@@ -4,8 +4,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $backendDirectory = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$companionScript = Join-Path $PSScriptRoot 'usb-companion.mjs'
-$nodePath = (Get-Command node.exe -ErrorAction Stop).Source
+$starterScript = Join-Path $PSScriptRoot 'start-usb-companion.ps1'
+$powershellPath = (Get-Command powershell.exe -ErrorAction Stop).Source
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $taskName = 'ControlTower USB Companion'
 
@@ -27,8 +27,8 @@ if (
 
 $origin = $originUri.GetLeftPart([UriPartial]::Authority)
 $action = New-ScheduledTaskAction `
-  -Execute $nodePath `
-  -Argument "`"$companionScript`" --origin `"$origin`"" `
+  -Execute $powershellPath `
+  -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$starterScript`" -DashboardOrigin `"$origin`"" `
   -WorkingDirectory $backendDirectory
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity
 $settings = New-ScheduledTaskSettingsSet `
@@ -48,7 +48,7 @@ Register-ScheduledTask `
   -Trigger $trigger `
   -Settings $settings `
   -Principal $principal `
-  -Description 'Read-only loopback USB presence companion for the CONTROLTOWER AI dashboard.' `
+  -Description 'Loopback USB detection and verified backup-copy companion for CONTROLTOWER AI.' `
   -Force | Out-Null
 
 $companionIsRunning = $false
@@ -58,7 +58,19 @@ try {
     -Headers @{ Origin = $origin } `
     -TimeoutSec 3 `
     -ErrorAction Stop
-  $companionIsRunning = $status.detectionSource -eq 'LOCAL_COMPANION'
+  $backupRoute = Invoke-WebRequest `
+    -Uri 'http://127.0.0.1:4317/v1/backups' `
+    -Method Options `
+    -Headers @{
+      Origin = $origin
+      'Access-Control-Request-Method' = 'POST'
+    } `
+    -TimeoutSec 3 `
+    -UseBasicParsing `
+    -ErrorAction Stop
+  $companionIsRunning =
+    $status.detectionSource -eq 'LOCAL_COMPANION' -and
+    $backupRoute.StatusCode -eq 204
 } catch {
   $companionIsRunning = $false
 }

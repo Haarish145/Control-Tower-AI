@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getUsbCompanionStatus } from '../src/usb-companion.js'
+import {
+  getUsbCompanionBackupStatus,
+  getUsbCompanionStatus,
+  sendHostedBackupToCompanion,
+} from '../src/usb-companion.js'
 
 const connectedStatus = {
   status: 'CONNECTED',
@@ -46,4 +50,71 @@ test('fails closed for malformed local device metadata', async () => {
   assert.equal(result.status, 'UNAVAILABLE')
   assert.match(result.detail, /invalid device metadata/)
   assert.deepEqual(result.devices, [])
+})
+
+test('validates the saved companion backup report', async () => {
+  const report = {
+    generatedAt: '2026-12-25T12:00:00.000Z',
+    filename: 'controltower-backup-20261225T120000Z-123.ctbak',
+    sha256: 'a'.repeat(64),
+    overallStatus: 'PARTIAL',
+    localArchive: { status: 'PASS' },
+    usbArchive: { status: 'FAIL' },
+  }
+  const result = await getUsbCompanionBackupStatus(
+    async () => response(report),
+    'http://127.0.0.1:4317/v1/backups/status'
+  )
+
+  assert.deepEqual(result, report)
+  assert.equal(
+    await getUsbCompanionBackupStatus(async () =>
+      response({ ...report, filename: '..\\outside.ctbak' })
+    ),
+    null
+  )
+})
+
+test('transfers only a validated hosted archive and checks the companion copy result', async () => {
+  const filename = 'controltower-backup-20261225T120000Z-123.ctbak'
+  const sha256 = 'a'.repeat(64)
+  const archiveBase64 = Buffer.from('encrypted archive').toString('base64')
+  let requestOptions
+  const report = {
+    generatedAt: '2026-12-25T12:00:00.000Z',
+    filename,
+    sha256,
+    overallStatus: 'PASS',
+    localArchive: { status: 'PASS' },
+    usbArchive: { status: 'PASS' },
+  }
+  const result = await sendHostedBackupToCompanion({
+    archiveBase64,
+    filename,
+    sha256,
+    usbDrive: 'E:',
+    url: 'http://127.0.0.1:4317/v1/backups',
+    fetchImpl: async (url, options) => {
+      requestOptions = { url, ...options }
+      return response(report)
+    },
+  })
+
+  assert.deepEqual(result, report)
+  assert.equal(requestOptions.method, 'POST')
+  assert.equal(requestOptions.headers['X-ControlTower-USB-Drive'], 'E:')
+  assert.deepEqual(
+    [...requestOptions.body],
+    [...Buffer.from('encrypted archive')]
+  )
+  await assert.rejects(
+    sendHostedBackupToCompanion({
+      archiveBase64,
+      filename,
+      sha256: 'invalid',
+      usbDrive: 'E:',
+      fetchImpl: async () => response(report),
+    }),
+    /invalid transfer metadata/
+  )
 })

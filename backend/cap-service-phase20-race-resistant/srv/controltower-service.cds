@@ -130,6 +130,14 @@ type BackupOperationResult : {
     checks        : LargeString;
 };
 
+type HostedBackupExportResult : {
+    generatedAt   : Timestamp;
+    filename      : String(200);
+    sha256        : String(64);
+    sizeBytes     : Integer64;
+    archiveBase64 : LargeString;
+};
+
 type ExecutionIssuerAssignmentResult : {
     requestID               : UUID;
     assignedExecutionIssuer : String(120);
@@ -338,6 +346,10 @@ service ControlTowerService {
     @requires: 'Administrator'
     action createVerifiedBackups()
         returns BackupOperationResult;
+
+    @requires: 'Administrator'
+    action createHostedBackupExport()
+        returns HostedBackupExportResult;
 
     @requires: 'Administrator'
     action getAdminOperationsOverview()

@@ -31,6 +31,9 @@ import { getNeonPitrStatus } from './neon-pitr-status.js';
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAX_BACKUP_BYTES = 250 * 1024 * 1024;
 const MAX_BACKUP_ARCHIVE_BYTES = 400 * 1024 * 1024;
+const MAX_HOSTED_EXPORT_SOURCE_BYTES = 25 * 1024 * 1024;
+const MAX_HOSTED_EXPORT_ARCHIVE_BYTES = 50 * 1024 * 1024;
+const MAX_HOSTED_EXPORT_ROWS = 1_000_000;
 const ARCHIVE_MAGIC = Buffer.from('CTBK2');
 const ARCHIVE_SALT_BYTES = 16;
 const ARCHIVE_NONCE_BYTES = 12;
@@ -280,6 +283,154 @@ export function verifyEncryptedBackupArchive(archive, password) {
   return manifest;
 }
 
+export async function createHostedBackupExport({
+  env = process.env,
+  now = () => new Date(),
+  pool,
+  postgresMode = isPostgresPersistence,
+} = {}) {
+  if (!postgresMode()) {
+    throw new BackupServiceError(409, 'Hosted database exports require PostgreSQL persistence.');
+  }
+  const password = env.CONTROLTOWER_BACKUP_PASSWORD;
+  if (typeof password !== 'string' || password.trim().length < 16) {
+    throw new BackupServiceError(
+      503,
+      'Hosted encrypted exports are disabled: configure CONTROLTOWER_BACKUP_PASSWORD with at least 16 characters.'
+    );
+  }
+
+  const generatedAt = now();
+  if (!(generatedAt instanceof Date) || !Number.isFinite(generatedAt.getTime())) {
+    throw new BackupServiceError(500, 'Backup generation time is invalid.');
+  }
+
+  const client = await (pool ?? getPostgresPool()).connect();
+  let transactionStarted = false;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    transactionStarted = true;
+
+    const tableResult = await client.query(
+      `SELECT n.nspname AS table_schema, c.relname AS table_name
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = current_schema()
+         AND c.relkind IN ('r', 'p')
+         AND NOT c.relispartition
+       ORDER BY n.nspname, c.relname`
+    );
+    if (!Array.isArray(tableResult.rows) || tableResult.rows.length === 0) {
+      throw new BackupServiceError(503, 'No application database tables were available for export.');
+    }
+
+    const sizeResult = await client.query(
+      `SELECT COALESCE(SUM(pg_total_relation_size(c.oid)), 0)::text AS total_bytes
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')`
+    );
+    const totalDatabaseBytes = Number(sizeResult.rows?.[0]?.total_bytes);
+    if (!Number.isSafeInteger(totalDatabaseBytes) || totalDatabaseBytes < 0) {
+      throw new BackupServiceError(503, 'Application database size could not be verified.');
+    }
+    if (totalDatabaseBytes > MAX_HOSTED_EXPORT_SOURCE_BYTES) {
+      throw new BackupServiceError(
+        413,
+        `Hosted database exceeds the ${MAX_HOSTED_EXPORT_SOURCE_BYTES / (1024 * 1024)} MB export safety limit.`
+      );
+    }
+
+    const entries = [];
+    const tables = [];
+    let capturedBytes = 0;
+    let capturedRows = 0;
+    for (let tableIndex = 0; tableIndex < tableResult.rows.length; tableIndex += 1) {
+      const { table_schema: schema, table_name: table } = tableResult.rows[tableIndex];
+      if (typeof schema !== 'string' || typeof table !== 'string') {
+        throw new BackupServiceError(503, 'Database returned invalid table metadata.');
+      }
+      const qualifiedTable =
+        `"${schema.replaceAll('"', '""')}"."${table.replaceAll('"', '""')}"`;
+      const chunks = [];
+      let rowCount = 0;
+      let offset = 0;
+      while (true) {
+        const page = await client.query(
+          `SELECT to_jsonb(source)::text AS row_json
+           FROM ${qualifiedTable} AS source
+             ORDER BY source.tableoid, source.ctid
+           LIMIT $1 OFFSET $2`,
+          [2000, offset]
+        );
+        if (!Array.isArray(page.rows) || page.rows.length === 0) break;
+        const lines = [];
+        for (const row of page.rows) {
+          if (typeof row.row_json !== 'string') {
+            throw new BackupServiceError(503, 'Database returned an invalid snapshot row.');
+          }
+          lines.push(row.row_json);
+          capturedBytes += Buffer.byteLength(row.row_json, 'utf8') + 1;
+          capturedRows += 1;
+          if (capturedBytes > MAX_HOSTED_EXPORT_SOURCE_BYTES) {
+            throw new BackupServiceError(
+              413,
+              `Hosted database export exceeds the ${MAX_HOSTED_EXPORT_SOURCE_BYTES / (1024 * 1024)} MB safety limit.`
+            );
+          }
+          if (capturedRows > MAX_HOSTED_EXPORT_ROWS) {
+            throw new BackupServiceError(
+              413,
+              `Hosted database export exceeds the ${MAX_HOSTED_EXPORT_ROWS.toLocaleString()} row safety limit.`
+            );
+          }
+        }
+        chunks.push(Buffer.from(`${lines.join('\n')}\n`, 'utf8'));
+        rowCount += page.rows.length;
+        offset += page.rows.length;
+      }
+
+      const entryName = `postgres/table-${String(tableIndex + 1).padStart(6, '0')}.jsonl`;
+      entries.push({ name: entryName, contents: Buffer.concat(chunks) });
+      tables.push({ schema, table, entry: entryName, rowCount });
+    }
+
+    const snapshotManifest = Buffer.from(
+      `${JSON.stringify({
+        format: 'CONTROLTOWER_POSTGRES_JSONL_V1',
+        generatedAt: generatedAt.toISOString(),
+        tables,
+      })}\n`,
+      'utf8'
+    );
+    entries.unshift({ name: 'postgres-export-manifest.json', contents: snapshotManifest });
+
+    const archive = encryptEntries(entries, password, generatedAt.toISOString());
+    if (archive.length > MAX_HOSTED_EXPORT_ARCHIVE_BYTES) {
+      throw new BackupServiceError(
+        413,
+        `Encrypted hosted export exceeds the ${MAX_HOSTED_EXPORT_ARCHIVE_BYTES / (1024 * 1024)} MB archive safety limit.`
+      );
+    }
+    verifyEncryptedBackupArchive(archive, password);
+
+    const timestamp = generatedAt.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    const uniqueSuffix = randomBytes(4).readUInt32BE(0);
+    return {
+      generatedAt: generatedAt.toISOString(),
+      filename: `controltower-backup-${timestamp}-${uniqueSuffix}.ctbak`,
+      sha256: createHash('sha256').update(archive).digest('hex'),
+      sizeBytes: archive.length,
+      archiveBase64: archive.toString('base64'),
+    };
+  } finally {
+    if (transactionStarted) {
+      await client.query('ROLLBACK');
+    }
+    client.release();
+  }
+}
+
 export function recoverEncryptedBackupArchive(archive, password, outputDirectory) {
   const manifest = verifyEncryptedBackupArchive(archive, password);
   if (typeof outputDirectory !== 'string' || outputDirectory.trim() === '') {
@@ -506,48 +657,35 @@ export function getBackupStatus(env = process.env) {
 export async function getBackupStatusAsync(env = process.env) {
   if (!isPostgresPersistence()) return getBackupStatus(env);
 
-  const result = await getPostgresPool().query(
-    'SELECT status_json FROM controltower_backup_status WHERE singleton_id = 1',
-  );
   const providerRecovery = await getNeonPitrStatus({ env });
-  const configurationReason =
-    'Cloud PostgreSQL backup and recovery are managed by the database provider; local and USB archive backups are unavailable in hosted mode.';
+  const configured =
+    typeof env.CONTROLTOWER_BACKUP_PASSWORD === 'string' &&
+    env.CONTROLTOWER_BACKUP_PASSWORD.trim().length >= 16;
+  const configurationReason = configured
+    ? 'Hosted encrypted exports are configured. Run an Administrator export while the local companion and USB drive are connected.'
+    : 'Set CONTROLTOWER_BACKUP_PASSWORD in the hosted service environment (at least 16 characters) to enable encrypted application and audit exports.';
   const providerCheck = {
     name: 'NEON_POINT_IN_TIME_RECOVERY',
     status: providerRecovery.available ? 'PASS' : 'NOT_VERIFIED',
     detail: providerRecovery.detail,
   };
-  if (!result.rowCount) {
-    return {
-      available: false,
-      configured: false,
-      configurationReason: providerRecovery.available
-        ? configurationReason
-        : `${configurationReason} ${providerRecovery.detail}`,
-      generatedAt: null,
-      overallStatus: 'NOT_CONFIGURED',
-      localArchive: null,
-      usbArchive: null,
-      providerRecovery,
-      checks: [providerCheck],
-    };
-  }
-  const savedStatus = result.rows[0].status_json;
+  const exportCheck = {
+    name: 'BACKUP_HOSTED_DATABASE',
+    status: configured ? 'READY' : 'NOT_CONFIGURED',
+    detail: configured
+      ? 'Hosted PostgreSQL export is enabled; local Downloads and USB verification are performed by the Windows companion.'
+      : configurationReason,
+  };
   return {
-    ...savedStatus,
     available: true,
-    configured: false,
+    configured,
     configurationReason,
+    generatedAt: null,
+    overallStatus: configured ? 'NOT_RUN' : 'NOT_CONFIGURED',
+    localArchive: null,
+    usbArchive: null,
     providerRecovery,
-    checks: [
-      ...(Array.isArray(savedStatus.checks)
-        ? savedStatus.checks.filter(check =>
-            check.name !== 'PROVIDER_MANAGED_DATABASE_BACKUP' &&
-            check.name !== 'NEON_POINT_IN_TIME_RECOVERY'
-          )
-        : []),
-      providerCheck,
-    ],
+    checks: [exportCheck, providerCheck],
   };
 }
 
