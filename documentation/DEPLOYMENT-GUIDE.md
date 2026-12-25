@@ -195,9 +195,9 @@ Its current public hostname is `controltower-api-mk4p.onrender.com`; if it
 changes, update both Vercel config files and redeploy Vercel.
 
 The hosted backend uses Auth0 Bearer tokens and Neon PostgreSQL. SQLite remains
-the local development mode. Never expose the database URL, Auth0 client secret
-(this app uses a public SPA client), or signing private keys in browser code,
-source control, or chat. Configure secrets only in the provider dashboards.
+the local development mode. Never expose the database URL, Auth0 Management API
+client secret, or signing private keys in browser code, source control, or chat.
+Configure secrets only in the provider dashboards.
 
 ### 1. Configure Auth0
 
@@ -214,6 +214,19 @@ source control, or chat. Configure secrets only in the provider dashboards.
    `http://localhost:5173` for local frontend development if needed.
 5. Record the Auth0 tenant domain, SPA client ID, and API audience for the
    provider environment variables below.
+6. Create a Machine-to-Machine application authorized for the Auth0 Management
+   API. Grant only `read:roles`, `read:users`, and `read:role_members`.
+   Assign the `controltower:execution-issuer`
+   permission for the `https://controltower-api` API to the Auth0 roles used by
+   execution issuers. The Administrator dropdown lists members of roles that
+   grant that exact API permission, and CAP rechecks the selected identity
+   against Auth0 before saving an assignment. The directory uses direct role
+   assignments; Auth0 group-based role membership is not included.
+7. Set `AUTH0_MANAGEMENT_CLIENT_ID` and
+   `AUTH0_MANAGEMENT_CLIENT_SECRET` as backend-only secrets on Render. These
+   credentials are used only by CAP; never add them to Vercel or `VITE_*`
+   variables. In local development, the dropdown uses configured mocked users
+   with the `ExecutionIssuer` role.
 
 ### 2. Create and configure Neon
 
@@ -254,8 +267,9 @@ UI. Never place private PEM files in the repository.
 
 1. Connect the repository to Render and create a Blueprint from `render.yaml`.
 2. Set `DATABASE_URL`, `NEON_API_KEY`, `NEON_PROJECT_ID`, `AUTH0_DOMAIN`,
-   `AUTH0_AUDIENCE`, and the four signing key variables on the `controltower-api`
-   service.
+   `AUTH0_AUDIENCE`, `AUTH0_MANAGEMENT_CLIENT_ID`,
+   `AUTH0_MANAGEMENT_CLIENT_SECRET`, and the four signing key variables on the
+   `controltower-api` service.
 3. Deploy and wait for the Render health check at `/health`.
 4. Confirm the service logs show successful CAP database deployment, sidecar
    migration, and startup. A sleeping free service may take time to wake.

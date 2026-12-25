@@ -280,6 +280,9 @@ service ControlTowerService {
         issuerID  : String(120)
     ) returns ExecutionIssuerAssignmentResult;
 
+    @requires: 'Administrator'
+    action getExecutionIssuerCandidates() returns LargeString;
+
     @requires: ['Administrator', 'ApprovalManager']
     action getApprovalReview(approvalID : UUID)
         returns ApprovalReviewResult;

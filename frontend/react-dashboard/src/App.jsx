@@ -238,6 +238,63 @@ function useExecutionIssuerQueue(enabled, credentials) {
   return { items, error, loading, refresh }
 }
 
+function useExecutionIssuerCandidates(enabled, credentials) {
+  const [items, setItems] = useState([])
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [refreshVersion, setRefreshVersion] = useState(0)
+  const refresh = useCallback(() => {
+    setRefreshVersion(version => version + 1)
+  }, [])
+
+  useEffect(() => {
+    if (!enabled) return undefined
+
+    let cancelled = false
+    const load = async () => {
+      setLoading(true)
+      try {
+        const response = await fetch('/odata/v4/control-tower/getExecutionIssuerCandidates', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...await getRequestAuthHeaders(credentials, 'POST'),
+          },
+          body: JSON.stringify({}),
+        })
+        const envelope = await response.json()
+        if (!response.ok) {
+          throw new Error(envelope.error?.message || `Execution issuer list failed with HTTP ${response.status}`)
+        }
+
+        const value = envelope.value ?? envelope
+        const candidates = typeof value === 'string' ? JSON.parse(value) : value
+        if (
+          !Array.isArray(candidates) ||
+          candidates.some(candidate => typeof candidate !== 'string')
+        ) {
+          throw new Error('Execution issuer list returned an invalid response')
+        }
+
+        if (!cancelled) {
+          setItems(candidates)
+          setError('')
+        }
+      } catch (loadError) {
+        if (!cancelled) setError(loadError.message)
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+
+    load()
+    return () => { cancelled = true }
+  }, [credentials, enabled, refreshVersion])
+
+  return { items, error, loading, refresh }
+}
+
 function useReceiptConsumerQueue(enabled, credentials) {
   const [items, setItems] = useState([])
   const [error, setError] = useState('')
@@ -1313,6 +1370,10 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
     isAdministrator,
     authCredentials
   )
+  const executionIssuerCandidates = useExecutionIssuerCandidates(
+    isAdministrator,
+    authCredentials
+  )
   const agentCatalog = useEntityQueue(
     isAdministrator
       ? 'Agents?$select=ID,agentName,status&$orderby=agentName'
@@ -1816,21 +1877,49 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
             <h2>Assign execution issuer · {unassignedRequests.length} awaiting assignment</h2>
             <button
               type="button"
-              disabled={running || requestAssignmentQueue.loading}
-              onClick={requestAssignmentQueue.refresh}
+              disabled={
+                running ||
+                requestAssignmentQueue.loading ||
+                executionIssuerCandidates.loading
+              }
+              onClick={() => {
+                requestAssignmentQueue.refresh()
+                executionIssuerCandidates.refresh()
+              }}
             >
-              Refresh requests
+              Refresh requests and issuers
             </button>
             <label>
               Execution Issuer user ID
-              <input
+              <select
+                required
                 value={issuerAssignmentID}
                 onChange={(event) => setIssuerAssignmentID(event.target.value)}
-                placeholder="User ID with the ExecutionIssuer role"
-              />
+                disabled={
+                  executionIssuerCandidates.loading ||
+                  Boolean(executionIssuerCandidates.error) ||
+                  !executionIssuerCandidates.items.length
+                }
+              >
+                <option value="">
+                  {executionIssuerCandidates.loading
+                    ? 'Loading Execution Issuer users...'
+                    : executionIssuerCandidates.error
+                      ? 'Execution Issuer list unavailable'
+                      : executionIssuerCandidates.items.length
+                        ? 'Select an Execution Issuer'
+                        : 'No Execution Issuer users available'}
+                </option>
+                {executionIssuerCandidates.items.map(userID => (
+                  <option key={userID} value={userID}>{userID}</option>
+                ))}
+              </select>
             </label>
             {requestAssignmentQueue.error && (
               <span className="operation-error" role="alert">{requestAssignmentQueue.error}</span>
+            )}
+            {executionIssuerCandidates.error && (
+              <span className="operation-error" role="alert">{executionIssuerCandidates.error}</span>
             )}
             <div className="operation-queue" aria-label="Requests awaiting issuer assignment">
               {unassignedRequests.map(request => (
@@ -1839,7 +1928,10 @@ function OperationsPage({ signedInUser, userRoles = [], authCredentials }) {
                   <span>Request {request.ID} · requester {request.requestedBy}</span>
                   <button
                     type="button"
-                    disabled={running || !issuerAssignmentID.trim()}
+                    disabled={
+                      running ||
+                      !executionIssuerCandidates.items.includes(issuerAssignmentID)
+                    }
                     onClick={() => callAction('assignExecutionIssuer', {
                       requestID: request.ID,
                       issuerID: issuerAssignmentID,

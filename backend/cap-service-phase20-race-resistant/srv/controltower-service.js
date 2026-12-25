@@ -44,6 +44,7 @@ import {
     provisionDemoAgentLimitSetup
 } from './lib/demo-agent-limit-setups.js';
 import { evaluatePolicyAmount } from './lib/policy-amount-decision.js';
+import { getExecutionIssuerCandidates } from './lib/auth0-execution-issuer-directory.js';
 const { SELECT, UPDATE, INSERT, DELETE } = cds.ql;
 
 const userHasRole = (user, role) =>
@@ -1307,6 +1308,19 @@ this.on('assignExecutionIssuer', async (req) => {
         return req.reject(409, 'Execution issuer cannot be assigned after authorization');
     }
 
+    let executionIssuerCandidates;
+    try {
+        executionIssuerCandidates = await getExecutionIssuerCandidates({
+            mockedAuth: cds.env.requires.auth?.kind === 'mocked',
+            mockUsers: cds.env.requires.auth?.users,
+        });
+    } catch (error) {
+        return req.reject(503, error.message);
+    }
+    if (!executionIssuerCandidates.includes(issuerID)) {
+        return req.reject(400, 'The selected user does not have the Execution Issuer permission');
+    }
+
     const assignedAt = new Date();
     const affected = await UPDATE(Requests)
         .set({
@@ -1560,6 +1574,23 @@ this.on('getExecutionIssuerQueue', async (req) => {
 
     return JSON.stringify(items);
 });
+
+this.on('getExecutionIssuerCandidates', async (req) => {
+    if (!userIsAdmin(req.user)) {
+        return req.reject(403, 'Administrator role required to list execution issuers');
+    }
+
+    try {
+        const candidates = await getExecutionIssuerCandidates({
+            mockedAuth: cds.env.requires.auth?.kind === 'mocked',
+            mockUsers: cds.env.requires.auth?.users,
+        });
+        return JSON.stringify(candidates);
+    } catch (error) {
+        return req.reject(503, error.message);
+    }
+});
+
 
 
 this.on('approveApproval', async (req) => {
