@@ -15,6 +15,7 @@ import {
 import { createReceiptAuditSummary } from './receipt-audit-summary.js'
 import { isLocalDevelopmentMode } from './environment.js'
 import {
+  canCreateHostedBackup,
   getUsbCompanionBackupStatus,
   getUsbCompanionStatus,
   sendHostedBackupToCompanion,
@@ -3555,11 +3556,23 @@ function BackupRecoveryPage({
   const displayedUsbDevice = backendDetectionKnown
     ? usbDevice
     : companionDevice ?? usbDevice
+  const connectedUsbDrives = companionDevice?.status === 'CONNECTED'
+    ? companionDevice.devices
+    : []
+  const hasHostedBackupReport =
+    ['PASS', 'PARTIAL', 'FAIL'].includes(companionBackupStatus?.overallStatus) &&
+    Boolean(companionBackupStatus.localArchive && companionBackupStatus.usbArchive)
+  const hostedBackupCanRun = canCreateHostedBackup({
+    companionReachable: companionBackupStatus !== null,
+    usbStatus: companionDevice?.status,
+    usbDevices: connectedUsbDrives,
+    selectedUsbDrive,
+  })
 
   const backupChecks = hostedMode
     ? [
         ...checks,
-        ...(companionBackupStatus
+        ...(hasHostedBackupReport
           ? [
               {
                 name: 'LOCAL_ENCRYPTED_ARCHIVE',
@@ -3579,11 +3592,11 @@ function BackupRecoveryPage({
   )
 
   const archiveCheck = hostedMode
-    ? companionBackupStatus?.localArchive
+    ? hasHostedBackupReport ? companionBackupStatus.localArchive : undefined
     : backupChecks.find(check => check.name === 'LOCAL_ENCRYPTED_ARCHIVE')
 
   const usbCheck = hostedMode
-    ? companionBackupStatus?.usbArchive
+    ? hasHostedBackupReport ? companionBackupStatus.usbArchive : undefined
     : backupChecks.find(check => check.name === 'USB_BACKUP')
 
   const taskCheck = backupChecks.find(
@@ -3603,19 +3616,16 @@ function BackupRecoveryPage({
     setBackupError('')
     try {
       if (hostedMode) {
-        const drives = companionDevice?.status === 'CONNECTED'
-          ? companionDevice.devices
-          : []
-        if (drives.length === 0) {
-          throw new Error('Connect an external USB drive and wait for the local companion to detect it.')
+      if (companionBackupStatus === null) {
+        throw new Error('The local companion is not reachable; backup files cannot be saved on this computer.')
         }
-        const selectedDrive = drives.some(device => device.drive === selectedUsbDrive)
+      const selectedDrive = connectedUsbDrives.some(device => device.drive === selectedUsbDrive)
           ? selectedUsbDrive
-          : drives.length === 1
-            ? drives[0].drive
+        : connectedUsbDrives.length === 1
+          ? connectedUsbDrives[0].drive
             : ''
-        if (!selectedDrive) {
-          throw new Error('Select which connected USB drive should receive the backup.')
+      if (connectedUsbDrives.length > 1 && !selectedDrive) {
+        throw new Error('Select which connected USB drive should receive the backup.')
         }
         const exportResponse = await fetch('/odata/v4/control-tower/createHostedBackupExport', {
           method: 'POST',
@@ -3635,7 +3645,7 @@ function BackupRecoveryPage({
           archiveBase64: exportResult.archiveBase64,
           filename: exportResult.filename,
           sha256: exportResult.sha256,
-          usbDrive: selectedDrive,
+          usbDrive: selectedDrive || undefined,
         })
         setCompanionBackupStatus(localResult)
         setBackupMessage(
@@ -3725,7 +3735,7 @@ function BackupRecoveryPage({
               disabled={
                 backupRunning ||
                 !backupData?.configured ||
-                (hostedMode && companionDevice?.status !== 'CONNECTED')
+                (hostedMode && !hostedBackupCanRun)
               }
               onClick={createBackup}
             >

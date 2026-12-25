@@ -203,6 +203,40 @@ test('keeps the verified Downloads copy and reports a USB disconnect as partial'
   }
 })
 
+test('stores a local-only archive when no removable USB drive is connected', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'controltower-companion-no-usb-'))
+  const downloads = path.join(root, 'Downloads')
+  const archive = Buffer.from('encrypted archive fixture')
+  const filename = 'controltower-backup-20260102T030405Z.ctbak'
+  const sha256 = createHash('sha256').update(archive).digest('hex')
+
+  try {
+    const report = await writeVerifiedBackupCopies({
+      filename,
+      archive,
+      sha256,
+      usbDrive: '',
+      getDownloadsDirectory: async () => downloads,
+      getUsbBackupDirectory: () => {
+        throw new Error('USB destination must not be used without a selected drive.')
+      },
+      readStatus: async () => ({
+        ...connectedStatus,
+        status: 'NOT_CONNECTED',
+        devices: [],
+      }),
+    })
+
+    assert.equal(report.overallStatus, 'PARTIAL')
+    assert.equal(report.localArchive.status, 'PASS')
+    assert.equal(report.usbArchive.status, 'SKIPPED')
+    assert.match(report.usbArchive.detail, /No external USB drive is connected/)
+    assert.ok(existsSync(path.join(downloads, 'CONTROLTOWER-BACKUPS', filename)))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('accepts hosted archive transfer only from the allowed origin and validates its response', async () => {
   const archive = Buffer.from('encrypted archive fixture')
   const filename = 'controltower-backup-20260102T030405Z-123.ctbak'
@@ -217,14 +251,14 @@ test('accepts hosted archive transfer only from the allowed origin and validates
       assert.equal(options.filename, filename)
       assert.equal(options.sha256, sha256)
       assert.deepEqual(options.archive, archive)
-      assert.equal(options.usbDrive, 'E:')
+      if (options.usbDrive) assert.equal(options.usbDrive, 'E:')
       return {
         generatedAt: '2026-01-02T03:04:05.000Z',
         filename,
         sha256,
-        overallStatus: 'PASS',
+        overallStatus: options.usbDrive ? 'PASS' : 'PARTIAL',
         localArchive: { status: 'PASS' },
-        usbArchive: { status: 'PASS' },
+        usbArchive: { status: options.usbDrive ? 'PASS' : 'SKIPPED' },
       }
     },
   })
@@ -256,6 +290,20 @@ test('accepts hosted archive transfer only from the allowed origin and validates
     assert.equal(response.status, 200)
     assert.equal(payload.overallStatus, 'PASS')
 
+    const localOnlyResponse = await fetch(`${url}/v1/backups`, {
+      method: 'POST',
+      headers: {
+        Origin: dashboardOrigin,
+        'Content-Type': 'application/octet-stream',
+        'X-ControlTower-Filename': filename,
+        'X-ControlTower-SHA256': sha256,
+      },
+      body: archive,
+    })
+    const localOnlyPayload = await localOnlyResponse.json()
+    assert.equal(localOnlyResponse.status, 200)
+    assert.equal(localOnlyPayload.usbArchive.status, 'SKIPPED')
+
     const invalidHeaders = await fetch(`${url}/v1/backups`, {
       method: 'POST',
       headers: {
@@ -275,7 +323,7 @@ test('accepts hosted archive transfer only from the allowed origin and validates
       body: archive,
     })
     assert.equal(denied.status, 403)
-    assert.equal(saveCalls, 1)
+    assert.equal(saveCalls, 2)
 
     const statusResponse = await fetch(`${url}/v1/backups/status`, {
       headers: { Origin: dashboardOrigin },

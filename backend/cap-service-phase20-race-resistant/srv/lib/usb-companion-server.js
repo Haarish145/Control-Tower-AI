@@ -212,8 +212,13 @@ export async function writeVerifiedBackupCopies({
   ) {
     throw new UsbCompanionRequestError(400, 'Hosted archive SHA-256 verification failed.')
   }
-  if (typeof usbDrive !== 'string' || !/^[A-Z]:$/.test(usbDrive)) {
-    throw new UsbCompanionRequestError(400, 'Select a connected external USB drive.')
+  if (
+    usbDrive !== undefined &&
+    usbDrive !== null &&
+    usbDrive !== '' &&
+    (typeof usbDrive !== 'string' || !/^[A-Z]:$/.test(usbDrive))
+  ) {
+    throw new UsbCompanionRequestError(400, 'USB drive selection is invalid.')
   }
 
   const generatedAt = now().toISOString()
@@ -246,19 +251,31 @@ export async function writeVerifiedBackupCopies({
 
   try {
     const usbStatus = publicDeviceStatus(await readStatus())
-    const device = usbStatus.devices.find(candidate => candidate.drive === usbDrive)
-    if (usbStatus.status !== 'CONNECTED' || !device) {
-      throw new Error(`Selected removable drive ${usbDrive} is no longer connected.`)
-    }
-    if (device.freeBytes !== null && device.freeBytes < archive.length) {
-      throw new Error(`Selected removable drive ${usbDrive} does not have enough free space.`)
-    }
-    const usbDirectory = getUsbBackupDirectory(usbDrive)
-    const usbPath = writeAndVerifyArchive(usbDirectory, filename, archive, sha256)
-    report.usbArchive = {
-      status: 'PASS',
-      path: usbPath,
-      detail: `Archive saved to ${usbDrive}\\CONTROLTOWER-BACKUPS and verified by SHA-256.`,
+    if (!usbDrive) {
+      if (usbStatus.status === 'CONNECTED' && usbStatus.devices.length > 0) {
+        throw new Error('An external USB drive is connected; select it before creating this backup.')
+      }
+      report.usbArchive = {
+        status: 'SKIPPED',
+        detail: usbStatus.status === 'UNAVAILABLE'
+          ? `USB copy skipped because drive detection is unavailable: ${usbStatus.detail || 'no detection detail'}. The Downloads copy is still attempted.`
+          : 'No external USB drive is connected. The Downloads copy is saved without a USB copy.',
+      }
+    } else {
+      const device = usbStatus.devices.find(candidate => candidate.drive === usbDrive)
+      if (usbStatus.status !== 'CONNECTED' || !device) {
+        throw new Error(`Selected removable drive ${usbDrive} is no longer connected.`)
+      }
+      if (device.freeBytes !== null && device.freeBytes < archive.length) {
+        throw new Error(`Selected removable drive ${usbDrive} does not have enough free space.`)
+      }
+      const usbDirectory = getUsbBackupDirectory(usbDrive)
+      const usbPath = writeAndVerifyArchive(usbDirectory, filename, archive, sha256)
+      report.usbArchive = {
+        status: 'PASS',
+        path: usbPath,
+        detail: `Archive saved to ${usbDrive}\\CONTROLTOWER-BACKUPS and verified by SHA-256.`,
+      }
     }
   } catch (error) {
     report.usbArchive.detail = `USB archive creation or verification failed: ${error.message}`
@@ -296,7 +313,7 @@ function readLastBackupStatus(downloadsDirectory) {
     typeof report.filename !== 'string' ||
     !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(report.filename) ||
     !['PASS', 'FAIL'].includes(report.localArchive?.status) ||
-    !['PASS', 'FAIL'].includes(report.usbArchive?.status)
+    !['PASS', 'FAIL', 'SKIPPED'].includes(report.usbArchive?.status)
   ) {
     throw new Error('Saved backup status report has an invalid format.')
   }
@@ -426,8 +443,10 @@ export function createUsbCompanionServer({
           ) ||
           typeof request.headers['x-controltower-sha256'] !== 'string' ||
           !/^[a-f0-9]{64}$/.test(request.headers['x-controltower-sha256']) ||
-          typeof request.headers['x-controltower-usb-drive'] !== 'string' ||
-          !/^[A-Z]:$/.test(request.headers['x-controltower-usb-drive'])
+          (request.headers['x-controltower-usb-drive'] !== undefined &&
+            request.headers['x-controltower-usb-drive'] !== '' &&
+            (typeof request.headers['x-controltower-usb-drive'] !== 'string' ||
+              !/^[A-Z]:$/.test(request.headers['x-controltower-usb-drive'])))
         ) {
           throw new UsbCompanionRequestError(400, 'Backup transfer headers are invalid.')
         }

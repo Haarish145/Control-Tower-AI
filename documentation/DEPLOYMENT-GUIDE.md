@@ -328,11 +328,14 @@ status is not uploaded to the CAP API. For Administrator-triggered hosted
 exports, it accepts only a bounded encrypted archive with a strict ControlTower
 filename and matching SHA-256, then writes verified copies to the current
 Windows user's actual Downloads folder under `CONTROLTOWER-BACKUPS` and to the
-selected removable drive under the same folder. It cannot write arbitrary paths
+selected removable drive under the same folder. Without a connected USB drive,
+the button remains enabled and creates the Downloads copy; the USB result is
+reported as skipped. If multiple USB drives are connected, select a drive first;
+the button stays disabled until one is selected. It cannot write arbitrary paths
 or overwrite existing archive files. The saved result separately reports
 Downloads and USB verification, including partial failure. The installed task
 runs as the current Windows user; allow the browser's local network prompt if
-shown. Keep the companion running and the USB connected for the entire transfer.
+shown. Keep the companion running for the entire transfer.
 
 Before calling the hosted demo verified, run the backend and frontend tests,
 deploy the services, then exercise login, each role boundary, policy and

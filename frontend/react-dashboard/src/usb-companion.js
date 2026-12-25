@@ -10,6 +10,19 @@ const unavailableStatus = detail => ({
   detectionSource: 'LOCAL_COMPANION',
 })
 
+export function canCreateHostedBackup({
+  companionReachable,
+  usbStatus,
+  usbDevices = [],
+  selectedUsbDrive = '',
+}) {
+  if (!companionReachable) return false
+  if (usbStatus !== 'CONNECTED') return true
+  if (usbDevices.length === 0) return false
+  if (usbDevices.length === 1) return true
+  return usbDevices.some(device => device.drive === selectedUsbDrive)
+}
+
 export async function getUsbCompanionStatus(
   fetchImpl = globalThis.fetch,
   url = USB_COMPANION_URL
@@ -93,6 +106,9 @@ export async function getUsbCompanionBackupStatus(
     })
     if (!response.ok) return null
     const payload = await response.json()
+    if (payload?.available === false && payload.overallStatus === 'NOT_RUN') {
+      return payload
+    }
     if (
       !payload ||
       typeof payload !== 'object' ||
@@ -100,7 +116,7 @@ export async function getUsbCompanionBackupStatus(
       typeof payload.filename !== 'string' ||
       !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(payload.filename) ||
       !['PASS', 'FAIL'].includes(payload.localArchive?.status) ||
-      !['PASS', 'FAIL'].includes(payload.usbArchive?.status)
+      !['PASS', 'FAIL', 'SKIPPED'].includes(payload.usbArchive?.status)
     ) {
       return null
     }
@@ -123,7 +139,7 @@ export async function sendHostedBackupToCompanion({
     !/^[A-Za-z0-9+/]+={0,2}$/.test(archiveBase64) ||
     !/^controltower-backup-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.ctbak$/.test(filename) ||
     !/^[a-f0-9]{64}$/.test(sha256) ||
-    !/^[A-Z]:$/.test(usbDrive)
+    (usbDrive !== undefined && usbDrive !== '' && !/^[A-Z]:$/.test(usbDrive))
   ) {
     throw new Error('Hosted backup export returned invalid transfer metadata.')
   }
@@ -139,15 +155,19 @@ export async function sendHostedBackupToCompanion({
     archive[index] = binary.charCodeAt(index)
   }
 
+  const headers = {
+    Accept: 'application/json',
+    'Content-Type': 'application/octet-stream',
+    'X-ControlTower-Filename': filename,
+    'X-ControlTower-SHA256': sha256,
+  }
+  if (usbDrive) {
+    headers['X-ControlTower-USB-Drive'] = usbDrive
+  }
+
   const response = await fetchImpl(url, {
     method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/octet-stream',
-      'X-ControlTower-Filename': filename,
-      'X-ControlTower-SHA256': sha256,
-      'X-ControlTower-USB-Drive': usbDrive,
-    },
+    headers,
     body: archive,
     cache: 'no-store',
     mode: 'cors',
@@ -167,7 +187,7 @@ export async function sendHostedBackupToCompanion({
     payload.filename !== filename ||
     payload.sha256 !== sha256 ||
     !['PASS', 'FAIL'].includes(payload.localArchive?.status) ||
-    !['PASS', 'FAIL'].includes(payload.usbArchive?.status)
+    !['PASS', 'FAIL', 'SKIPPED'].includes(payload.usbArchive?.status)
   ) {
     throw new Error('Local backup companion returned an invalid copy report.')
   }

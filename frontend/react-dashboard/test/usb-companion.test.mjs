@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  canCreateHostedBackup,
   getUsbCompanionBackupStatus,
   getUsbCompanionStatus,
   sendHostedBackupToCompanion,
@@ -16,6 +17,46 @@ const connectedStatus = {
 const response = (payload, ok = true) => ({
   ok,
   json: async () => payload,
+})
+
+test('enables backup without a USB, with one drive, and only after choosing among multiple drives', () => {
+  assert.equal(
+    canCreateHostedBackup({
+      companionReachable: true,
+      usbStatus: 'NOT_CONNECTED',
+    }),
+    true
+  )
+  assert.equal(
+    canCreateHostedBackup({
+      companionReachable: true,
+      usbStatus: 'CONNECTED',
+      usbDevices: [{ drive: 'E:' }],
+    }),
+    true
+  )
+  assert.equal(
+    canCreateHostedBackup({
+      companionReachable: true,
+      usbStatus: 'CONNECTED',
+      usbDevices: [],
+    }),
+    false
+  )
+  const multipleDrives = {
+    companionReachable: true,
+    usbStatus: 'CONNECTED',
+    usbDevices: [{ drive: 'E:' }, { drive: 'F:' }],
+  }
+  assert.equal(canCreateHostedBackup(multipleDrives), false)
+  assert.equal(
+    canCreateHostedBackup({ ...multipleDrives, selectedUsbDrive: 'F:' }),
+    true
+  )
+  assert.equal(
+    canCreateHostedBackup({ ...multipleDrives, companionReachable: false, selectedUsbDrive: 'F:' }),
+    false
+  )
 })
 
 test('accepts validated local companion device status', async () => {
@@ -53,6 +94,12 @@ test('fails closed for malformed local device metadata', async () => {
 })
 
 test('validates the saved companion backup report', async () => {
+  const notRun = { available: false, overallStatus: 'NOT_RUN' }
+  assert.deepEqual(
+    await getUsbCompanionBackupStatus(async () => response(notRun)),
+    notRun
+  )
+
   const report = {
     generatedAt: '2026-12-25T12:00:00.000Z',
     filename: 'controltower-backup-20261225T120000Z-123.ctbak',
@@ -117,4 +164,31 @@ test('transfers only a validated hosted archive and checks the companion copy re
     }),
     /invalid transfer metadata/
   )
+})
+
+test('allows an encrypted local-only transfer when no USB drive is selected', async () => {
+  const filename = 'controltower-backup-20261225T120000Z-123.ctbak'
+  const sha256 = 'a'.repeat(64)
+  let requestHeaders
+  const report = {
+    generatedAt: '2026-12-25T12:00:00.000Z',
+    filename,
+    sha256,
+    overallStatus: 'PARTIAL',
+    localArchive: { status: 'PASS' },
+    usbArchive: { status: 'SKIPPED' },
+  }
+  const result = await sendHostedBackupToCompanion({
+    archiveBase64: Buffer.from('encrypted archive').toString('base64'),
+    filename,
+    sha256,
+    url: 'http://127.0.0.1:4317/v1/backups',
+    fetchImpl: async (url, options) => {
+      requestHeaders = options.headers
+      return response(report)
+    },
+  })
+
+  assert.equal(result.usbArchive.status, 'SKIPPED')
+  assert.equal(Object.hasOwn(requestHeaders, 'X-ControlTower-USB-Drive'), false)
 })
